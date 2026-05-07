@@ -87,11 +87,11 @@ static int16_t decode_3pos(uint16_t raw)
 /* ==================== DMA 接收 ==================== */
 
 static uint8_t rx_buf[36];
-extern UART_HandleTypeDef huart4;
-extern DMA_HandleTypeDef  hdma_uart4_rx;
+extern UART_HandleTypeDef huart3;
+extern DMA_HandleTypeDef  hdma_usart3_rx;
 
-#define HDMA_CRSF_UART_RX   hdma_uart4_rx
-#define HUART_CRSF          huart4
+#define HDMA_CRSF_UART_RX   hdma_usart3_rx
+#define HUART_CRSF          huart3
 struct rc_data rc;
 
 
@@ -104,7 +104,7 @@ void rc_init(void)
     HAL_DMA_Init(&HDMA_CRSF_UART_RX);
 
     memset(rx_buf, 0, sizeof(rx_buf));
-    HAL_UART_Receive_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
+    HAL_UARTEx_ReceiveToIdle_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
     __HAL_DMA_DISABLE_IT(&HDMA_CRSF_UART_RX, DMA_IT_HT);
 }
 
@@ -147,6 +147,6 @@ void rc_rx_callback(uint16_t size)
 
 restart:
     memset(rx_buf, 0, sizeof(rx_buf));
-    HAL_UART_Receive_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
+    HAL_UARTEx_ReceiveToIdle_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
     __HAL_DMA_DISABLE_IT(&HDMA_CRSF_UART_RX, DMA_IT_HT);
 }

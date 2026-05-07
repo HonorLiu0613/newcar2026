@@ -20,9 +20,6 @@
 #include "main.h"
 #include "dma.h"
 #include "spi.h"
-#include "stm32f103xe.h"
-#include "stm32f1xx_hal.h"
-#include "stm32f1xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -31,6 +28,8 @@
 /* USER CODE BEGIN Includes */
 #include "chassis.h"
 #include "crsf.h"
+#include <string.h>
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -62,10 +61,20 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+
+extern UART_HandleTypeDef huart4;
+
+/* ====== printf 重定向到 USART4 ====== */
+int __io_putchar(int ch)
 {
-    if (huart == &huart4) {
-        rc_rx_callback(36);
+    HAL_UART_Transmit(&huart4, (uint8_t *)&ch, 1, 10);
+    return ch;
+}
+
+void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
+{
+    if (huart == &huart3) {
+        rc_rx_callback(Size);
     }
 }
 /* USER CODE END 0 */
@@ -111,19 +120,26 @@ int main(void)
   /* USER CODE BEGIN 2 */
   rc_init();
   chassis_init();
+
+   printf("\r\n==================================\r\n");
+  printf(" CRSF ELRS Receiver Test \r\n");
+  printf("==================================\r\n\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    HAL_Delay(1000);
-    HAL_GPIO_WritePin(GPIOC,  GPIO_PIN_13, GPIO_PIN_SET);
-    if(rc.ready)
+   HAL_Delay(500);
+    if (rc.ready) 
     {
       rc.ready = 0;
-      chassis_update(&rc);
-
+        printf("  Oringin_Data| R-X:%4d R-Y:%4d L-Y:%4d L-X:%4d\r\n",
+            rc.ch[0], rc.ch[1], rc.ch[2], rc.ch[3]);
+        printf("  Mapped_Data | R-X:%5d R-Y:%5d L-Y:%5d L-X:%5d\r\n",
+            rc.right_x, rc.right_y, rc.left_y, rc.left_x);
+        printf("  Switch_Data | SA_Mode:%d SB_Mode=%d SC_Mode=%d SD_Mode=%d\r\n\r\n",
+            rc.SA_mode, rc.SB_mode, rc.SC_mode, rc.SD_mode);
     }
     /* USER CODE END WHILE */
 
