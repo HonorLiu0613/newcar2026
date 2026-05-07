@@ -6,6 +6,17 @@
 
 #define SA_mode_lock_chassis 0
 #define SA_mode_unlock_chassis 1
+/* ---- 常量 ---- */
+#define DEADZONE    20
+#define STICK_MAX   1000
+#define PWM_MAX     4000
+
+/* 方向引脚 */
+#define DIR_PORT    GPIOE
+#define DIR_FR_PIN  GPIO_PIN_0   /* 右前: RESET=前进, SET=后退 */
+#define DIR_FL_PIN  GPIO_PIN_1   /* 左前: SET=前进,   RESET=后退 */
+#define DIR_RL_PIN  GPIO_PIN_2   /* 左后: SET=前进,   RESET=后退 */
+#define DIR_RR_PIN  GPIO_PIN_3   /* 右后: RESET=前进, SET=后退 */
 /*
  * 麦轮底盘数据结构
  *
@@ -29,5 +40,6 @@ extern struct chassis_data chassis;
 
 void chassis_init(void);
 void chassis_update(const struct rc_data *rc);
-
+void motor_drive(int16_t speed, uint32_t channel,
+                        uint16_t dir_pin, uint8_t fwd_level);
 #endif

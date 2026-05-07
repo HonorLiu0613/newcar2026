@@ -15,17 +15,7 @@
 
 struct chassis_data chassis;
 
-/* ---- 常量 ---- */
-#define DEADZONE    20
-#define STICK_MAX   1000
-#define PWM_MAX     4000
 
-/* 方向引脚 */
-#define DIR_PORT    GPIOE
-#define DIR_FR_PIN  GPIO_PIN_0   /* 右前: RESET=前进, SET=后退 */
-#define DIR_FL_PIN  GPIO_PIN_1   /* 左前: SET=前进,   RESET=后退 */
-#define DIR_RL_PIN  GPIO_PIN_2   /* 左后: SET=前进,   RESET=后退 */
-#define DIR_RR_PIN  GPIO_PIN_3   /* 右后: RESET=前进, SET=后退 */
 
 /* ---- 辅助 ---- */
 static inline int16_t deadzone(int16_t val, int16_t dz)
@@ -54,7 +44,7 @@ void chassis_init(void)
 }
 
 /* ---- 单个电机驱动 ---- */
-static void motor_drive(int16_t speed, uint32_t channel,
+ void motor_drive(int16_t speed, uint32_t channel,
                         uint16_t dir_pin, uint8_t fwd_level)
 {
     if (speed > 0) {
