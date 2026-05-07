@@ -45,11 +45,22 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+    # begin user hardwares ources here
+    hardware/Src/crsf.c
+    hardware/Src/chassis.c
+    # end user hardwares ources here
+
+    # begin user my_function sources here
+
+    # end user my_function sources here
+
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
+    my_function/Inc/
+    hardware/Inc/
 )
 
 # Add project symbols (macros)
