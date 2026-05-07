@@ -104,7 +104,7 @@ void rc_init(void)
     HAL_DMA_Init(&HDMA_CRSF_UART_RX);
 
     memset(rx_buf, 0, sizeof(rx_buf));
-    HAL_UARTEx_ReceiveToIdle_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
+    HAL_UART_Receive_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
     __HAL_DMA_DISABLE_IT(&HDMA_CRSF_UART_RX, DMA_IT_HT);
 }
 
@@ -147,6 +147,6 @@ void rc_rx_callback(uint16_t size)
 
 restart:
     memset(rx_buf, 0, sizeof(rx_buf));
-    HAL_UARTEx_ReceiveToIdle_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
+    HAL_UART_Receive_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
     __HAL_DMA_DISABLE_IT(&HDMA_CRSF_UART_RX, DMA_IT_HT);
 }

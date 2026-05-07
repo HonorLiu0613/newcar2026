@@ -20,6 +20,9 @@
 #include "main.h"
 #include "dma.h"
 #include "spi.h"
+#include "stm32f103xe.h"
+#include "stm32f1xx_hal.h"
+#include "stm32f1xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -59,11 +62,10 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     if (huart == &huart4) {
-        rc_rx_callback(Size);
-        HAL_GPIO_TogglePin(GPIOC,GPIO_PIN_13);
+        rc_rx_callback(36);
     }
 }
 /* USER CODE END 0 */
@@ -115,10 +117,8 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    motor_drive(1000, TIM_CHANNEL_2, DIR_FL_PIN, GPIO_PIN_SET);   /* 左前 */
-    motor_drive(1000, TIM_CHANNEL_1, DIR_FR_PIN, GPIO_PIN_RESET); /* 右前 */
-    motor_drive(1000, TIM_CHANNEL_3, DIR_RL_PIN, GPIO_PIN_SET);   /* 左后 */
-    motor_drive(1000, TIM_CHANNEL_4, DIR_RR_PIN, GPIO_PIN_RESET); /* 右后 */
+    HAL_Delay(1000);
+    HAL_GPIO_WritePin(GPIOC,  GPIO_PIN_13, GPIO_PIN_SET);
     if(rc.ready)
     {
       rc.ready = 0;
