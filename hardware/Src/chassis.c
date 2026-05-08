@@ -68,8 +68,8 @@ void chassis_init(void)
 /* ---- 麦轮运动学更新 ---- */
 void chassis_update(const struct rc_data *rc)
 {
-    // if(rc->SA_mode == SA_mode_lock_chassis)
-    // return;
+    if(rc->SA_mode == SA_mode_lock_chassis)
+    return;
     /* 提取摇杆 */
     int16_t fwd    = deadzone(rc->right_y, DEADZONE);  /* 前后 */
     int16_t strafe = deadzone(rc->right_x, DEADZONE);  /* 左右平移 */
