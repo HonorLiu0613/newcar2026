@@ -77,6 +77,13 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
         rc_rx_callback(Size);
     }
 }
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart == &huart3) {
+        rc_rx_callback(0);  /* error recovery: restart DMA reception */
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -121,7 +128,7 @@ int main(void)
   rc_init();
   chassis_init();
 
-   printf("\r\n==================================\r\n");
+  printf("\r\n==================================\r\n");
   printf(" CRSF ELRS Receiver Test \r\n");
   printf("==================================\r\n\r\n");
   /* USER CODE END 2 */
@@ -130,7 +137,6 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-   HAL_Delay(500);
     if (rc.ready) 
     {
       rc.ready = 0;
@@ -140,6 +146,8 @@ int main(void)
             rc.right_x, rc.right_y, rc.left_y, rc.left_x);
         printf("  Switch_Data | SA_Mode:%d SB_Mode=%d SC_Mode=%d SD_Mode=%d\r\n\r\n",
             rc.SA_mode, rc.SB_mode, rc.SC_mode, rc.SD_mode);
+
+        chassis_update(&rc);
     }
     /* USER CODE END WHILE */
 
