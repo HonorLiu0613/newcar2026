@@ -50,6 +50,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     hardware/Src/chassis.c
     hardware/Src/servo.c
     hardware/Src/vision.c
+    app/app.c
     # end user hardwares sources here
 
     # begin user my_function sources here
@@ -63,6 +64,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     my_function/Inc/
     hardware/Inc/
+    app/
 )
 
 # Add project symbols (macros)

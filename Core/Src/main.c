@@ -144,18 +144,9 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    if (rc.ready) 
-    {
-      rc.ready = 0;
-        printf("  Oringin_Data| R-X:%4d R-Y:%4d L-Y:%4d L-X:%4d\r\n",
-            rc.ch[0], rc.ch[1], rc.ch[2], rc.ch[3]);
-        printf("  Mapped_Data | R-X:%5d R-Y:%5d L-Y:%5d L-X:%5d\r\n",
-            rc.right_x, rc.right_y, rc.left_y, rc.left_x);
-        printf("  Switch_Data | SA_Mode:%d SB_Mode=%d SC_Mode=%d SD_Mode=%d\r\n\r\n",
-            rc.SA_mode, rc.SB_mode, rc.SC_mode, rc.SD_mode);
-
-        chassis_update(&rc);
-    }
+    void app_entry(void);
+    app_entry();
+    
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
