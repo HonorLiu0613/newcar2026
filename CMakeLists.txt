@@ -49,6 +49,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     hardware/Src/crsf.c
     hardware/Src/chassis.c
     hardware/Src/servo.c
+    hardware/Src/vision.c
     # end user hardwares sources here
 
     # begin user my_function sources here

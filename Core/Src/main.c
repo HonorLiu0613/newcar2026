@@ -28,6 +28,7 @@
 /* USER CODE BEGIN Includes */
 #include "chassis.h"
 #include "crsf.h"
+#include "vision.h"
 #include <string.h>
 #include <stdio.h>
 /* USER CODE END Includes */
@@ -75,6 +76,8 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
     if (huart == &huart3) {
         rc_rx_callback(Size);
+    } else {
+        Vision_OnRxEvent(huart, Size);
     }
 }
 
@@ -82,6 +85,8 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if (huart == &huart3) {
         rc_rx_callback(0);  /* error recovery: restart DMA reception */
+    } else {
+        Vision_OnError(huart);
     }
 }
 /* USER CODE END 0 */
@@ -127,6 +132,7 @@ int main(void)
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
   rc_init();
+  Vision_Init(&huart1);
   chassis_init();
 
   printf("\r\n==================================\r\n");

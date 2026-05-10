@@ -10,6 +10,14 @@ float angle06 = 0.0f;
 static UART_HandleTypeDef *servo_uart = &huart5;
 
 #define SERVO_GROUND_WRIST_COMPENSATION 10
+#define SERVO_VISION_CENTER_X           320
+#define SERVO_VISION_GROUND_Y           350
+#define SERVO_VISION_TREE_LOW_Y         320
+#define SERVO_VISION_TREE_HIGH_Y        280
+#define SERVO_VISION_STABLE_COUNT       10U
+
+static uint8_t vision_track_judge_times = 0U;
+static bool vision_track_reached = false;
 
 static uint8_t Servo_Checksum(const uint8_t *frame, uint16_t first, uint16_t last)
 {
@@ -332,4 +340,158 @@ void Servo_GrabTree(uint8_t pose_index)
 
     /* 每次高位抓取后回到初始姿态。 */
     Servo_ReturnHome();
+}
+
+void track_control(int tag_x, int tag_y, int tag_l, float px, float py, float pl, float ph,
+                   bool allow_limit)
+{
+    (void)allow_limit;
+
+    /* 不同果蔬的面积读数略有差异，沿用源工程对阈值的补偿。 */
+    if (common_id == 7U) {
+        tag_l -= 10;
+    } else if (common_id == 9U) {
+        tag_l += 30;
+    }
+
+    /* 目标还不够近时，根据视觉坐标偏差微调底座和机械臂姿态。 */
+    if ((tag_l > 0) && ((int)l_sxt < tag_l)) {
+        if ((x_sxt < (uint16_t)(tag_x - 20)) && ((int)l_sxt < (tag_l - 2))) {
+            angle01 += px;
+            Servo_Do(1, angle01, 1);
+        }
+
+        if ((x_sxt > (uint16_t)(tag_x + 20)) && ((int)l_sxt < (tag_l - 2))) {
+            angle01 -= px;
+            Servo_Do(1, angle01, 1);
+        }
+
+        if ((y_sxt < (uint16_t)(tag_y - 40)) && ((int)l_sxt < tag_l)) {
+            angle03 -= py;
+            Servo_Do(3, angle03, 1);
+        }
+
+        if ((y_sxt > (uint16_t)(tag_y + 40)) && ((int)l_sxt < tag_l)) {
+            angle03 += py;
+            Servo_Do(3, angle03, 1);
+        }
+
+        angle04 -= ph;
+        angle02 += pl;
+        Servo_Do(2, angle02, 1);
+        Servo_Do(4, angle04, 1);
+        vision_track_judge_times = 0U;
+    } else {
+        /* 连续多次达到面积阈值后才认为追踪完成，减少单帧抖动误判。 */
+        if (vision_track_judge_times < SERVO_VISION_STABLE_COUNT) {
+            vision_track_judge_times++;
+        }
+        if (vision_track_judge_times >= SERVO_VISION_STABLE_COUNT) {
+            vision_track_reached = true;
+        }
+    }
+}
+
+static bool Servo_RunVisionTracking(uint8_t target_id, int tag_y, int tag_l, float px,
+                                    float py, float pl, float ph, uint32_t timeout_ms)
+{
+    uint32_t start_time = HAL_GetTick();
+
+    vision_track_judge_times = 0U;
+    vision_track_reached = false;
+    (void)Vision_StartReceive();
+
+    /* 在超时时间内持续消费视觉帧，识别到指定目标后执行一次追踪控制。 */
+    while ((HAL_GetTick() - start_time) < timeout_ms) {
+        Vision_Target target;
+
+        if (Vision_ProcessData(target_id, &target)) {
+            track_control(SERVO_VISION_CENTER_X, tag_y, tag_l, px, py, pl, ph, true);
+            if (vision_track_reached) {
+                return true;
+            }
+        }
+
+        HAL_Delay(20U);
+    }
+
+    return false;
+}
+
+bool Servo_GrabGroundWithVision(uint8_t target_id, bool is_near, uint32_t timeout_ms)
+{
+    bool tracked;
+
+    /* 近距离目标先进入固定下探姿态，再启动视觉 A 模式进行追踪。 */
+    if (is_near) {
+        Servo_PrepareNearGrab();
+    }
+
+    (void)Vision_StartModeA();
+    tracked = Servo_RunVisionTracking(target_id, SERVO_VISION_GROUND_Y,
+                                      is_near ? -100 : 90,
+                                      is_near ? 0.0f : 0.5f,
+                                      is_near ? 0.0f : 2.0f,
+                                      is_near ? 0.0f : 1.0f,
+                                      0.0f,
+                                      timeout_ms);
+    (void)Vision_Stop();
+
+    /* 追踪完成后复用现有低位抓取动作，保持机械臂动作接口不变。 */
+    if (tracked) {
+        Servo_GrabGround(is_near);
+    }
+
+    return tracked;
+}
+
+bool Servo_GrabTreeWithVision(uint8_t target_id, uint8_t pose_index, uint32_t timeout_ms)
+{
+    int tag_y = SERVO_VISION_TREE_HIGH_Y;
+    int tag_l = 75;
+    float px = 1.0f;
+    float ph = 1.0f;
+    bool tracked;
+
+    /* 树上四个姿态对应不同视觉目标面积和横向追踪增益。 */
+    switch (pose_index) {
+    case 0:
+        tag_y = SERVO_VISION_TREE_LOW_Y;
+        tag_l = 100;
+        px = 0.5f;
+        ph = 0.5f;
+        break;
+    case 2:
+        tag_l = 120;
+        px = 0.5f;
+        ph = 0.5f;
+        break;
+    case 1:
+    case 3:
+    default:
+        break;
+    }
+
+    (void)Vision_StartModeB();
+    tracked = Servo_RunVisionTracking(target_id, tag_y, tag_l, px, 2.0f, 1.0f, ph,
+                                      timeout_ms);
+    (void)Vision_Stop();
+
+    /* 追踪完成后复用现有高位抓取动作。 */
+    if (tracked) {
+        Servo_GrabTree(pose_index);
+    }
+
+    return tracked;
+}
+
+bool Servo_TrackAndGrabWithVision(uint8_t target_id, bool tree_target, uint8_t pose_index,
+                                  bool ground_is_near, uint32_t timeout_ms)
+{
+    /* 统一业务入口，方便上层按目标类型选择低位或高位视觉抓取流程。 */
+    if (tree_target) {
+        return Servo_GrabTreeWithVision(target_id, pose_index, timeout_ms);
+    }
+
+    return Servo_GrabGroundWithVision(target_id, ground_is_near, timeout_ms);
 }

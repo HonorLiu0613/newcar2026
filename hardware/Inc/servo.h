@@ -7,6 +7,7 @@ extern "C" {
 
 #include "main.h"
 #include "usart.h"
+#include "vision.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -46,6 +47,20 @@ void Servo_PrepareNearGrab(void);/* 近距离目标抓取前的固定下探姿�
 void Servo_GrabGround(bool is_near);/* 低位目标抓取动作，is_near 用于选择近距离或远距离动作*/
 void Servo_GrabTree(uint8_t pose_index);/* 高位目标抓取动作，pose_index 选择 0~3 四套抓取姿态*/
 void Servo_UnloadBasket(void);/* 仅使用 6 号舵机执行卸载动作*/
+
+/* 视觉识别低位目标并抓取：target_id 可传 VISION_TARGET_ANY，表示任意类别都可追踪。 */
+bool Servo_GrabGroundWithVision(uint8_t target_id, bool is_near, uint32_t timeout_ms);
+
+/* 视觉识别高位树上目标并抓取：target_id 可传 VISION_TARGET_ANY，pose_index 复用 0~3 姿态。 */
+bool Servo_GrabTreeWithVision(uint8_t target_id, uint8_t pose_index, uint32_t timeout_ms);
+
+/* 统一视觉识别抓取入口：tree_target 为 true 走高位抓取，否则走低位抓取。 */
+bool Servo_TrackAndGrabWithVision(uint8_t target_id, bool tree_target, uint8_t pose_index,
+                                  bool ground_is_near, uint32_t timeout_ms);
+
+/* 根据视觉坐标微调舵机，使目标逐步靠近设定中心和面积阈值。 */
+void track_control(int tag_x, int tag_y, int tag_l, float px, float py, float pl, float ph,
+                   bool allow_limit);
 
 #ifdef __cplusplus
 }
