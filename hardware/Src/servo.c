@@ -42,26 +42,26 @@ static float Servo_ClampAngle(uint8_t servoID, float position)
         angle01 = position;
         break;
     case 2:
-        if (position < 50.0f) {
-            position = 50.0f;
-        } else if (position > 220.0f) {
-            position = 220.0f;
+        if (position < 90.0f) {
+            position = 90.0f;
+        } else if (position > 240.0f) {
+            position = 240.0f;
         }
         angle02 = position;
         break;
     case 3:
-        if (position < 30.0f) {
-            position = 30.0f;
-        } else if (position > 180.0f) {
-            position = 180.0f;
+        if (position < 90.0f) {
+            position = 90.0f;
+        } else if (position > 240.0f) {
+            position = 240.0f;
         }
         angle03 = position;
         break;
     case 4:
-        if (position < 30.0f) {
-            position = 30.0f;
-        } else if (position > 235.0f) {
-            position = 235.0f;
+        if (position < 110.0f) {
+            position = 110.0f;
+        } else if (position > 240.0f) {
+            position = 240.0f;
         }
         angle04 = position;
         break;
@@ -163,9 +163,9 @@ void Servo_Stop(uint8_t servoID)
 void Servo_initialization(void)
 {
     /* 抓取前先让机械臂收回到安全初始姿态。 */
-    Servo_Do(3, 95.0f, 800);
-    Servo_Do(2, 100.0f, 800);
-    Servo_Do(4, 170.0f, 800);
+    Servo_Do(3, 120.0f, 800);
+    Servo_Do(2, 120.0f, 800);
+    Servo_Do(4, 213.0f, 800);
     HAL_Delay(800);
     /* 竖直方向关节先避让，再把底座转回中位。 */
     Servo_Do(1, 120.0f, 800);

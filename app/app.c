@@ -16,10 +16,10 @@
 
 #define APP_SERVO1_MIN_DEG           0.0f
 #define APP_SERVO1_MAX_DEG           240.0f
-#define APP_SERVO2_MIN_DEG           50.0f
-#define APP_SERVO2_MAX_DEG           220.0f
-#define APP_SERVO3_MIN_DEG           30.0f
-#define APP_SERVO3_MAX_DEG           180.0f
+#define APP_SERVO2_MIN_DEG           90.0f
+#define APP_SERVO2_MAX_DEG           240.0f
+#define APP_SERVO3_MIN_DEG           90.0f
+#define APP_SERVO3_MAX_DEG           240.0f
 
 #define APP_VISION_TARGET_ID         VISION_TARGET_ANY
 
