@@ -48,6 +48,9 @@ void Servo_GrabGround(bool is_near);/* 低位目标抓取动作，is_near 用于
 void Servo_GrabTree(uint8_t pose_index);/* 高位目标抓取动作，pose_index 选择 0~3 四套抓取姿态*/
 void Servo_UnloadBasket(void);/* 仅使用 6 号舵机执行卸载动作*/
 
+/* 通用采集动作：人工对正后执行，不区分高低位、成熟度和区域。 */
+void Servo_CollectGeneric(void);
+
 /* 视觉识别低位目标并抓取：target_id 可传 VISION_TARGET_ANY，表示任意类别都可追踪。 */
 bool Servo_GrabGroundWithVision(uint8_t target_id, bool is_near, uint32_t timeout_ms);
 

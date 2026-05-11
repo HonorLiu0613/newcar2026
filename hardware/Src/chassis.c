@@ -66,10 +66,27 @@ void chassis_init(void)
 }
 
 /* ---- 麦轮运动学更新 ---- */
+/* 底盘锁定时主动下发四轮停止，避免保持上一帧 PWM 输出。 */
+static void chassis_stop(void)
+{
+    chassis.fl_speed = 0;
+    chassis.fr_speed = 0;
+    chassis.rl_speed = 0;
+    chassis.rr_speed = 0;
+
+    motor_drive(0, TIM_CHANNEL_2, DIR_FL_PIN, GPIO_PIN_SET);
+    motor_drive(0, TIM_CHANNEL_1, DIR_FR_PIN, GPIO_PIN_RESET);
+    motor_drive(0, TIM_CHANNEL_3, DIR_RL_PIN, GPIO_PIN_SET);
+    motor_drive(0, TIM_CHANNEL_4, DIR_RR_PIN, GPIO_PIN_RESET);
+}
+
 void chassis_update(const struct rc_data *rc)
 {
-    if(rc->SA_mode == SA_mode_lock_chassis)
-    return;
+    if (rc->SA_mode == SA_mode_lock_chassis) {
+        chassis_stop();
+        return;
+    }
+
     /* 提取摇杆 */
     int16_t fwd    = deadzone(rc->right_y, DEADZONE);  /* 前后 */
     int16_t strafe = deadzone(rc->right_x, DEADZONE);  /* 左右平移 */

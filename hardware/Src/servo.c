@@ -200,6 +200,20 @@ void Servo_PrepareNearGrab(void)
     HAL_Delay(1000);
 }
 
+static void Servo_PrepareGroundVision(bool is_near)
+{
+    if (is_near) {
+        Servo_PrepareNearGrab();
+        return;
+    }
+
+    /* 复用原工程 AC_Find() 的低位远距离搜索起始姿态。 */
+    Servo_Do(2, 125.0f, 800);
+    Servo_Do(4, 128.0f, 300);
+    Servo_Do(3, 150.0f, 800);
+    HAL_Delay(800);
+}
+
 void Servo_GrabGround(bool is_near)
 {
     if (!is_near) {
@@ -228,6 +242,28 @@ void Servo_GrabGround(bool is_near)
         Servo_Do(5, 79.0f, 500);
         HAL_Delay(500);
     }
+}
+
+void Servo_CollectGeneric(void)
+{
+    /* 通用采集：人工先用遥控器完成对正，SD=1 后从当前姿态执行完整夹取并回初始位。 */
+    Servo_Do(4, angle04 - 58.0f, 600);
+    Servo_Do(3, angle03 + 5.0f, 1000);
+    Servo_Do(2, angle02 + 15.0f, 1000);
+    HAL_Delay(1000);
+
+    Servo_Do(4, angle04 + 5.0f + SERVO_GROUND_WRIST_COMPENSATION * 2.0f, 1000);
+    Servo_Do(3, angle03 - 52.0f, 1500);
+    Servo_Do(2, angle02 + 19.0f, 1600);
+    HAL_Delay(1600);
+
+    Servo_Do(4, angle04 + 7.0f, 500);
+    Servo_Do(2, angle02 + 2.0f, 500);
+    HAL_Delay(600);
+    Servo_Do(5, 79.0f, 500);
+    HAL_Delay(500);
+
+    Servo_ReturnHome();
 }
 
 static uint8_t Servo_FixFromAngle(float angle, float reference)
@@ -405,7 +441,7 @@ static bool Servo_RunVisionTracking(uint8_t target_id, int tag_y, int tag_l, flo
     while ((HAL_GetTick() - start_time) < timeout_ms) {
         Vision_Target target;
 
-        if (Vision_ProcessData(target_id, &target)) {
+        if (Vision_ProcessData(target_id, &target) && (target.area > 0U)) {
             track_control(SERVO_VISION_CENTER_X, tag_y, tag_l, px, py, pl, ph, true);
             if (vision_track_reached) {
                 return true;
@@ -423,9 +459,7 @@ bool Servo_GrabGroundWithVision(uint8_t target_id, bool is_near, uint32_t timeou
     bool tracked;
 
     /* 近距离目标先进入固定下探姿态，再启动视觉 A 模式进行追踪。 */
-    if (is_near) {
-        Servo_PrepareNearGrab();
-    }
+    Servo_PrepareGroundVision(is_near);
 
     (void)Vision_StartModeA();
     tracked = Servo_RunVisionTracking(target_id, SERVO_VISION_GROUND_Y,
@@ -441,6 +475,8 @@ bool Servo_GrabGroundWithVision(uint8_t target_id, bool is_near, uint32_t timeou
     if (tracked) {
         Servo_GrabGround(is_near);
     }
+
+    Servo_ReturnHome();
 
     return tracked;
 }
@@ -480,6 +516,8 @@ bool Servo_GrabTreeWithVision(uint8_t target_id, uint8_t pose_index, uint32_t ti
     /* 追踪完成后复用现有高位抓取动作。 */
     if (tracked) {
         Servo_GrabTree(pose_index);
+    } else {
+        Servo_ReturnHome();
     }
 
     return tracked;
