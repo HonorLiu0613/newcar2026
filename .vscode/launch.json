@@ -4,6 +4,9 @@
     // 欲了解更多信息，请访问: https://go.microsoft.com/fwlink/?linkid=830387
     "version": "0.2.0",
     "configurations": [
+        
+
+
         {
             "type": "stlinkgdbtarget",
             "request": "launch",
@@ -11,6 +14,7 @@
             "origin": "snippet",
             "cwd": "${workspaceFolder}",
             "preBuild": "${command:st-stm32-ide-debug-launch.build}",
+            "serverCubeProgPath": "C:/Users/Sen_Yuu/AppData/Local/stm32cube/bundles/programmer/2.22.0+st.1/bin",
             "runEntry": "main",
             "imagesAndSymbols": [
                 {

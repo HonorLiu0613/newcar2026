@@ -39,6 +39,9 @@ HAL_StatusTypeDef Servo_MoveRaw(uint8_t servoID, uint16_t position, uint16_t tim
 void Servo_Do(uint8_t servoID, float position, uint16_t time);
 void Servo_ELC(uint8_t servoID, uint8_t elc);
 void Servo_Stop(uint8_t servoID);
+void Servo_SetCollectorUpper(void);
+void Servo_SetCollectorLower(void);
+void Servo_RunSdSequence(void);
 
 
 void Servo_initialization(void);/* 机械臂回到安全初始姿态*/

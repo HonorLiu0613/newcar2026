@@ -20,6 +20,7 @@
 #include "main.h"
 #include "dma.h"
 #include "spi.h"
+#include "stm32f1xx_hal.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -29,6 +30,7 @@
 #include "chassis.h"
 #include "crsf.h"
 #include "vision.h"
+#include "app.h"
 #include <string.h>
 #include <stdio.h>
 /* USER CODE END Includes */
@@ -144,7 +146,7 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    void app_entry(void);
+    HAL_Delay(1500);
     app_entry();
     
     /* USER CODE END WHILE */

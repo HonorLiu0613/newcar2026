@@ -16,15 +16,23 @@
 
 #define APP_SERVO1_MIN_DEG           0.0f
 #define APP_SERVO1_MAX_DEG           240.0f
-#define APP_SERVO2_MIN_DEG           90.0f
-#define APP_SERVO2_MAX_DEG           240.0f
+#define APP_SERVO2_MIN_DEG           40.0f
+#define APP_SERVO2_MAX_DEG           200.0f
+#define APP_SERVO3_INIT_DEG          120.0f
 #define APP_SERVO3_MIN_DEG           90.0f
-#define APP_SERVO3_MAX_DEG           240.0f
+#define APP_SERVO3_MAX_DEG           (APP_SERVO3_INIT_DEG + 10.0f)
+#define APP_SERVO5_MIN_DEG           110.0f
+#define APP_SERVO5_MAX_DEG           150.0f
+
+#define APP_SERVO1_LIMIT_ZONE_MIN    80.0f
+#define APP_SERVO1_LIMIT_ZONE_MAX    170.0f
+#define APP_SERVO23_ZONE_MIN_DEG     110.0f
 
 #define APP_VISION_TARGET_ID         VISION_TARGET_ANY
 
 static uint32_t servo_last_tick = 0U;
 static int16_t auto_collect_last_sd = 0;
+static int16_t collector_last_sc = -1;
 static bool app_initialized = false;
 
 /* 限制浮点数范围，避免目标角度越过舵机允许行程。 */
@@ -51,6 +59,11 @@ static bool App_AngleChanged(float a, float b)
     return diff >= 0.01f;
 }
 
+static bool App_Servo1InLimitZone(float angle)
+{
+    return (angle >= APP_SERVO1_LIMIT_ZONE_MIN) && (angle <= APP_SERVO1_LIMIT_ZONE_MAX);
+}
+
 /* 底盘控制优先级最高：SA 解锁时本帧只执行底盘，避免摇杆同时驱动机械臂。 */
 static bool App_UpdateChassisControl(void)
 {
@@ -70,6 +83,23 @@ static void App_UpdateAutoCollectSwitchState(void)
     if (rc.SD_mode == 0) {
         auto_collect_last_sd = 0;
     }
+}
+
+static void App_UpdateCollectorServo(void)
+{
+    int16_t collector_state = (rc.SC_mode == 0) ? 0 : 1;
+
+    if (collector_state == collector_last_sc) {
+        return;
+    }
+
+    if (collector_state == 0) {
+        Servo_SetCollectorUpper();
+    } else {
+        Servo_SetCollectorLower();
+    }
+
+    collector_last_sc = collector_state;
 }
 
 /* 初始化应用层控制，使机械臂先进入原工程自动采集使用的安全初始姿态。 */
@@ -114,6 +144,7 @@ static void App_UpdateManualServo(void)
     float next_angle01;
     float next_angle02;
     float next_angle03;
+    float next_angle05;
 
     /* 第一帧只用于建立限速计算的时间基准。 */
     if (servo_last_tick == 0U) {
@@ -122,7 +153,7 @@ static void App_UpdateManualServo(void)
     }
 
     /* SB=0 时启用手动舵机微调，其余档位均锁定该功能。 */
-    if (rc.SB_mode != 0) {
+    if ((rc.SB_mode != 0) && (rc.SB_mode != 2)) {
         servo_last_tick = now;
         return;
     }
@@ -142,6 +173,17 @@ static void App_UpdateManualServo(void)
     move_time = (uint16_t)dt_ms;
     dt_sec = (float)dt_ms / 1000.0f;
 
+    if (rc.SB_mode == 2) {
+        next_angle05 = App_ApplyStickDelta(angle05, rc.right_y,
+                                           APP_SERVO5_MIN_DEG,
+                                           APP_SERVO5_MAX_DEG,
+                                           dt_sec);
+        if (App_AngleChanged(next_angle05, angle05)) {
+            Servo_Do(5, next_angle05, move_time);
+        }
+        return;
+    }
+
     /* 1/2/3 号舵机限位与 servo.c 中的限制保持一致。 */
     next_angle01 = App_ApplyStickDelta(angle01, rc.left_x,
                                        APP_SERVO1_MIN_DEG,
@@ -155,6 +197,14 @@ static void App_UpdateManualServo(void)
                                        APP_SERVO3_MIN_DEG,
                                        APP_SERVO3_MAX_DEG,
                                        dt_sec);
+    if (App_Servo1InLimitZone(next_angle01)) {
+        if (next_angle02 < APP_SERVO23_ZONE_MIN_DEG) {
+            next_angle02 = APP_SERVO23_ZONE_MIN_DEG;
+        }
+        if (next_angle03 < APP_SERVO23_ZONE_MIN_DEG) {
+            next_angle03 = APP_SERVO23_ZONE_MIN_DEG;
+        }
+    }
 
     /* 实际舵机运动统一通过 servo 模块下发。 */
     if (App_AngleChanged(next_angle01, angle01)) {
@@ -189,9 +239,7 @@ static bool App_HandleAutoCollect(void)
     if (auto_collect_last_sd == 0) {
         auto_collect_last_sd = rc.SD_mode;
 
-        /* SD=1 时不再进行视觉追踪，只基于当前手动对正姿态完成通用采集。 */
-        (void)Vision_Stop();
-        Servo_CollectGeneric();
+        Servo_RunSdSequence();
         (void)Vision_StartModeA();
 
         /* 采集期间会阻塞一段时间，结束后重置手动舵机限速基准。 */
@@ -210,13 +258,19 @@ void app_loop_once(void)
     if (rc.ready) {
         rc.ready = 0U;
         App_UpdateAutoCollectSwitchState();
+        App_UpdateCollectorServo();
+
+        if (rc.SB_mode == 2) {
+            App_UpdateManualServo();
+            return;
+        }
 
         if (App_UpdateChassisControl()) {
             return;
         }
 
         App_UpdateManualServo();
-        if (rc.SB_mode == 0) {
+        if ((rc.SB_mode == 0) || (rc.SB_mode == 2)) {
             return;
         }
 

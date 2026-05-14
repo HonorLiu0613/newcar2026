@@ -1,7 +1,7 @@
 /**
- * CRSF 接收机模块 
+ * CRSF 接收机模块?
  *
- * 外部依赖: HAL库 crsf.h
+ * 外部依赖: HAL库：crsf.h
  */
 
 #include "main.h"
@@ -70,6 +70,14 @@ static int16_t map_stick(uint16_t x, int16_t out_min, int16_t out_max)
         return (int16_t)(((int32_t)(x - MID) * out_max) / (1811 - MID));
 }
 
+static int16_t map_stick_positive(uint16_t x, int16_t out_max)
+{
+    if (x < 172) x = 172;
+    if (x > 1811) x = 1811;
+
+    return (int16_t)(((int32_t)(x - 172) * out_max) / (1811 - 172));
+}
+
 /* ==================== 二段开关解码 ==================== */
 static int16_t decode_2pos(uint16_t raw)
 {
@@ -112,10 +120,10 @@ void rc_rx_callback(uint16_t size)
 {
     if (size == 0) goto restart;
 
-    /* 同步字检查 */
+    /* 同步字检证?*/
     if (rx_buf[0] != 0xC8) goto restart;
 
-    /* 取帧长 */
+    /* 取帧 */
     uint8_t frame_len   = rx_buf[1];   /* payload + 2 */
     uint8_t payload_len = frame_len - 2;
     if (payload_len < 2 || payload_len > 60) goto restart;
@@ -125,24 +133,24 @@ void rc_rx_callback(uint16_t size)
     uint8_t crc_cal = crc8_calc(&rx_buf[2], frame_len - 1);
     if (crc_rx != crc_cal) goto restart;
 
-    /* 仅处理 RC_CHANNELS_PACKED */
+    /* 仅处理RC_CHANNELS_PACKED */
     if (rx_buf[2] != 0x16) goto restart;
 
     /* 解包 16 通道 */
     unpack_channels(&rx_buf[3], (uint16_t *)rc.ch);
 
     /* ---- 摇杆映射 ---- */
-    rc.right_x  = map_stick(rc.ch[0], -1000, 1000);  /* CH0 右摇杆 X */
-    rc.right_y = map_stick(rc.ch[1], -1000, 1000);  /* CH1 右摇杆 Y */
-    rc.left_y   = map_stick(rc.ch[2], -1000, 1000);  /* CH2 左摇杆 Y */
-    rc.left_x  = map_stick(rc.ch[3], -1000, 1000);  /* CH3 左摇杆 X */
+    rc.right_x  = map_stick(rc.ch[0], -1000, 1000);  /* CH0 右摇�?X */
+    rc.right_y = map_stick(rc.ch[1], -1000, 1000);  /* CH1 右摇�?Y */
+    rc.left_y   = map_stick_positive(rc.ch[2], 1000); /* CH2 left stick Y, non-centering: 0..1000 */
+    rc.left_x  = map_stick(rc.ch[3], -1000, 1000);  /* CH3 左摇�?X */
 
-    /* ---- 开关解码 ---- */
+    /* ---- 开关解码---- */
     rc.SA_mode  = decode_2pos(rc.ch[4]);  /* CH4 SA 二段 */
     rc.SB_mode = decode_3pos(rc.ch[5]);  /* CH5 SB 三段 */
-    rc.SC_mode  = decode_3pos(rc.ch[6]);  /* CH6 SC 原始值 */
+    rc.SC_mode  = decode_3pos(rc.ch[6]);  /* CH6 SC 原始码*/
     rc.SD_mode  = decode_2pos(rc.ch[7]);     
-              /* CH7 SD 原始值 */
+              /* CH7 SD 原始码*/
     rc.ready = 1;
 
 restart:

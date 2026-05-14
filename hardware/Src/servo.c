@@ -14,7 +14,26 @@ static UART_HandleTypeDef *servo_uart = &huart5;
 #define SERVO_VISION_GROUND_Y           350
 #define SERVO_VISION_TREE_LOW_Y         320
 #define SERVO_VISION_TREE_HIGH_Y        280
-#define SERVO_VISION_STABLE_COUNT       10U
+#define SERVO_VISION_STABLE_COUNT       3U
+
+#define SERVO3_HOME_DEG                 120.0f
+#define SERVO3_MAX_DEG                  (SERVO3_HOME_DEG + 10.0f)
+#define SERVO_BASE_HOME_DEG             131.0f
+#define SERVO2_HOME_DEG                 120.0f
+#define SERVO4_HOME_DEG                 213.0f
+#define SERVO_SHOULDER_CLEAR_DEG        125.0f
+#define SERVO_GRIPPER_MIN_DEG           110.0f
+#define SERVO_GRIPPER_HOME_DEG          125.0f
+#define SERVO_GRIPPER_MAX_DEG           150.0f
+#define SERVO_GRIPPER_OPEN_DEG          SERVO_GRIPPER_MAX_DEG
+#define SERVO_GRIPPER_CLOSED_DEG        SERVO_GRIPPER_MIN_DEG
+#define SERVO_COLLECTOR_UP_DEG          120.0f
+#define SERVO_COLLECTOR_DOWN_DEG        50.0f
+#define SERVO_GRIPPER_SEQUENCE_MOVE_MS  1500U
+#define SERVO_GRIPPER_SEQUENCE_HOLD_MS  2000U
+#define SERVO_SEQUENCE_DELAY_MS         1000U
+#define SERVO_BASE_HOME_MOVE_MS         2000U
+#define SERVO_SEQUENCE_UNLOAD_HOLD_MS   5000U
 
 static uint8_t vision_track_judge_times = 0U;
 static bool vision_track_reached = false;
@@ -42,18 +61,18 @@ static float Servo_ClampAngle(uint8_t servoID, float position)
         angle01 = position;
         break;
     case 2:
-        if (position < 90.0f) {
-            position = 90.0f;
-        } else if (position > 240.0f) {
-            position = 240.0f;
+        if (position < 40.0f) {
+            position = 40.0f;
+        } else if (position > 200.0f) {
+            position = 200.0f;
         }
         angle02 = position;
         break;
     case 3:
         if (position < 90.0f) {
             position = 90.0f;
-        } else if (position > 240.0f) {
-            position = 240.0f;
+        } else if (position > SERVO3_MAX_DEG) {
+            position = SERVO3_MAX_DEG;
         }
         angle03 = position;
         break;
@@ -66,6 +85,11 @@ static float Servo_ClampAngle(uint8_t servoID, float position)
         angle04 = position;
         break;
     case 5:
+        if (position < SERVO_GRIPPER_MIN_DEG) {
+            position = SERVO_GRIPPER_MIN_DEG;
+        } else if (position > SERVO_GRIPPER_MAX_DEG) {
+            position = SERVO_GRIPPER_MAX_DEG;
+        }
         angle05 = position;
         break;
     case 6:
@@ -131,6 +155,30 @@ void Servo_Do(uint8_t servoID, float position, uint16_t time)
     (void)Servo_MoveRaw(servoID, raw_position, time);
 }
 
+static void Servo_InitializeArmHome(void)
+{
+    Servo_Do(3, SERVO3_HOME_DEG, 800);
+    Servo_Do(2, SERVO2_HOME_DEG, 800);
+    Servo_Do(4, SERVO4_HOME_DEG, 800);
+    HAL_Delay(800);
+
+    Servo_Do(1, SERVO_BASE_HOME_DEG, 800);
+    HAL_Delay(800);
+
+    Servo_Do(5, SERVO_GRIPPER_HOME_DEG, 300);
+    HAL_Delay(300);
+}
+
+void Servo_SetCollectorUpper(void)
+{
+    Servo_Do(6, SERVO_COLLECTOR_UP_DEG, 500);
+}
+
+void Servo_SetCollectorLower(void)
+{
+    Servo_Do(6, SERVO_COLLECTOR_DOWN_DEG, 500);
+}
+
 void Servo_ELC(uint8_t servoID, uint8_t elc)
 {
     uint8_t frame[7];
@@ -163,32 +211,80 @@ void Servo_Stop(uint8_t servoID)
 void Servo_initialization(void)
 {
     /* 抓取前先让机械臂收回到安全初始姿态。 */
-    Servo_Do(3, 120.0f, 800);
-    Servo_Do(2, 120.0f, 800);
-    Servo_Do(4, 213.0f, 800);
+    Servo_Do(3, SERVO3_HOME_DEG, 800);
+    Servo_Do(2, SERVO2_HOME_DEG, 800);
+    Servo_Do(4, SERVO4_HOME_DEG, 800);
     HAL_Delay(800);
     /* 竖直方向关节先避让，再把底座转回中位。 */
-    Servo_Do(1, 120.0f, 800);
+    Servo_Do(1, SERVO_BASE_HOME_DEG, 800);
     HAL_Delay(800);
     /* 收集机构和夹爪回到待机位置。 */
-    Servo_Do(6, 120.0f, 500);
+    Servo_SetCollectorUpper();
     HAL_Delay(500);
-    Servo_Do(5, 120.0f, 300);
+    Servo_Do(5, SERVO_GRIPPER_HOME_DEG, 300);
     HAL_Delay(300);
 }
 
 void Servo_ReturnHome(void)
 {
     /* 每次抓取后统一回到初始姿态。 */
-    Servo_initialization();
+    Servo_Do(2, SERVO_SHOULDER_CLEAR_DEG, 800);
+    HAL_Delay(800);
+
+    Servo_Do(1, SERVO_BASE_HOME_DEG, 1000);
+    HAL_Delay(1000);
+
+    Servo_Do(5, SERVO_GRIPPER_OPEN_DEG, 500);
+    HAL_Delay(2000);
+
+    Servo_InitializeArmHome();
 }
 
 void Servo_UnloadBasket(void)
 {
     /* 6 号舵机先倾倒收集机构，再恢复原位。 */
-    Servo_Do(6, 50.0f, 800);
-    Servo_Do(6, 120.0f, 1000);
+    Servo_Do(6, SERVO_COLLECTOR_DOWN_DEG, 800);
+    Servo_Do(6, SERVO_COLLECTOR_UP_DEG, 1000);
     HAL_Delay(1000);
+}
+
+void Servo_RunSdSequence(void)
+{
+    Servo_Do(5, SERVO_GRIPPER_MIN_DEG, SERVO_GRIPPER_SEQUENCE_MOVE_MS);
+    HAL_Delay(SERVO_GRIPPER_SEQUENCE_HOLD_MS);
+
+    Servo_Do(5, SERVO_GRIPPER_MAX_DEG, SERVO_GRIPPER_SEQUENCE_MOVE_MS);
+    HAL_Delay(SERVO_GRIPPER_SEQUENCE_HOLD_MS);
+
+    Servo_Do(2, SERVO2_HOME_DEG, 500);
+    HAL_Delay(SERVO_SEQUENCE_DELAY_MS);
+
+    Servo_Do(3, SERVO3_HOME_DEG, 500);
+    HAL_Delay(SERVO_SEQUENCE_DELAY_MS);
+
+    Servo_Do(1, SERVO_BASE_HOME_DEG, SERVO_BASE_HOME_MOVE_MS);
+    HAL_Delay(SERVO_SEQUENCE_DELAY_MS);
+
+    Servo_Do(2, 140.0f, 500);
+    HAL_Delay(SERVO_SEQUENCE_DELAY_MS);
+
+    Servo_Do(4, angle04 - 65.0f, 500);
+    HAL_Delay(SERVO_SEQUENCE_DELAY_MS);
+
+    Servo_Do(5, SERVO_GRIPPER_MIN_DEG, SERVO_GRIPPER_SEQUENCE_MOVE_MS);
+    HAL_Delay(SERVO_GRIPPER_SEQUENCE_HOLD_MS);
+
+    Servo_Do(1, SERVO_BASE_HOME_DEG, 800);
+    Servo_Do(2, SERVO2_HOME_DEG, 800);
+    Servo_Do(3, SERVO3_HOME_DEG, 800);
+    Servo_Do(4, SERVO4_HOME_DEG, 800);
+    Servo_Do(5, SERVO_GRIPPER_HOME_DEG, 800);
+    Servo_Do(6, SERVO_COLLECTOR_UP_DEG, 800);
+    HAL_Delay(SERVO_SEQUENCE_DELAY_MS);
+
+    Servo_Do(6, SERVO_COLLECTOR_DOWN_DEG, 800);
+    HAL_Delay(SERVO_SEQUENCE_UNLOAD_HOLD_MS);
+    Servo_Do(6, SERVO_COLLECTOR_UP_DEG, 800);
 }
 
 void Servo_PrepareNearGrab(void)
@@ -231,7 +327,7 @@ void Servo_GrabGround(bool is_near)
         Servo_Do(4, angle04 + 7.0f, 500);
         Servo_Do(2, angle02 + 2.0f, 500);
         HAL_Delay(600);
-        Servo_Do(5, 79.0f, 500);
+        Servo_Do(5, SERVO_GRIPPER_CLOSED_DEG, 500);
         HAL_Delay(500);
     } else {
         /* 近距离低位目标：直接使用紧凑抓取姿态。 */
@@ -239,7 +335,7 @@ void Servo_GrabGround(bool is_near)
         Servo_Do(3, 118.0f, 1000);
         Servo_Do(2, 175.0f, 1000);
         HAL_Delay(1000);
-        Servo_Do(5, 79.0f, 500);
+        Servo_Do(5, SERVO_GRIPPER_CLOSED_DEG, 500);
         HAL_Delay(500);
     }
 }
@@ -260,7 +356,7 @@ void Servo_CollectGeneric(void)
     Servo_Do(4, angle04 + 7.0f, 500);
     Servo_Do(2, angle02 + 2.0f, 500);
     HAL_Delay(600);
-    Servo_Do(5, 79.0f, 500);
+    Servo_Do(5, SERVO_GRIPPER_CLOSED_DEG, 500);
     HAL_Delay(500);
 
     Servo_ReturnHome();
@@ -293,7 +389,7 @@ void Servo_GrabTree(uint8_t pose_index)
         Servo_Do(2, angle02 + 25.0f, 1000);
         Servo_Do(3, angle03 - 16.0f, 1000);
         HAL_Delay(2000);
-        Servo_Do(5, 79.0f, 500);
+        Servo_Do(5, SERVO_GRIPPER_CLOSED_DEG, 500);
         HAL_Delay(2000);
         Servo_Do(2, angle02 - 8.0f, 2000);
         HAL_Delay(3000);
@@ -316,7 +412,7 @@ void Servo_GrabTree(uint8_t pose_index)
         Servo_Do(2, angle02 + 18.0f, 1000);
         Servo_Do(3, angle03 - 18.0f, 1000);
         HAL_Delay(2000);
-        Servo_Do(5, 79.0f, 500);
+        Servo_Do(5, SERVO_GRIPPER_CLOSED_DEG, 500);
         HAL_Delay(2000);
         Servo_Do(2, angle02 - 8.0f, 2000);
         Servo_Do(3, angle03 + 3.0f, 1000);
@@ -336,7 +432,7 @@ void Servo_GrabTree(uint8_t pose_index)
         Servo_Do(2, angle02 + 25.0f, 1000);
         Servo_Do(3, angle03 - 16.0f, 1000);
         HAL_Delay(2000);
-        Servo_Do(5, 79.0f, 500);
+        Servo_Do(5, SERVO_GRIPPER_CLOSED_DEG, 500);
         HAL_Delay(2000);
         Servo_Do(2, angle02 - 8.0f, 2000);
         HAL_Delay(3000);
@@ -359,7 +455,7 @@ void Servo_GrabTree(uint8_t pose_index)
         Servo_Do(2, angle02 + 18.0f, 1000);
         Servo_Do(3, angle03 - 18.0f, 1000);
         HAL_Delay(2000);
-        Servo_Do(5, 79.0f, 500);
+        Servo_Do(5, SERVO_GRIPPER_CLOSED_DEG, 500);
         HAL_Delay(2000);
         Servo_Do(2, angle02 - 8.0f, 2000);
         Servo_Do(3, angle03 + 3.0f, 1000);
@@ -472,9 +568,7 @@ bool Servo_GrabGroundWithVision(uint8_t target_id, bool is_near, uint32_t timeou
     (void)Vision_Stop();
 
     /* 追踪完成后复用现有低位抓取动作，保持机械臂动作接口不变。 */
-    if (tracked) {
-        Servo_GrabGround(is_near);
-    }
+    Servo_GrabGround(is_near);
 
     Servo_ReturnHome();
 
