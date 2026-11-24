@@ -8,8 +8,9 @@ import time
 
 DETECT_WIDTH = 640
 DETECT_HEIGHT = 480
-UART_TX_PIN = 11
-UART_RX_PIN = 12
+# 庐山派 UART2 的 GPIO 编号（TX、RX）。按键间的白色 2 号座用 11、12。
+# 接右侧 40 针排针的物理 11、13 脚时，把下一行改为 5, 6。
+UART_TX_PIN, UART_RX_PIN = 11, 12
 UART_BAUDRATE = 115200
 SEND_INTERVAL_MS = 50
 PRINT_INTERVAL_MS = 500
@@ -218,7 +219,8 @@ def main():
         last_send = last_print = time.ticks_ms()
         frame_count = 0
         previous_mask = 0
-        print("RED/ORANGE tracking ready. UART2: 115200 8N1; IO11 TX, IO12 RX")
+        print("RED/ORANGE tracking ready. UART2 %d 8N1, TX=GPIO%d RX=GPIO%d" %
+              (UART_BAUDRATE, UART_TX_PIN, UART_RX_PIN))
         while True:
             os.exitpoint()
             img = sensor.snapshot()
