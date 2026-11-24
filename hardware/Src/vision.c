@@ -4,6 +4,8 @@
 #define VISION_START_MODE_LEN   4U
 #define VISION_QR_COMMAND_LEN   10U
 #define VISION_STOP_LEN         10U
+#define TARGET_FRAME_LEN        11U
+#define FRAME_FRAGMENT_GAP_MS   50U
 
 uint8_t start_QRB[10] = {0xaa, 0x55, 0x02, 0x0b};
 uint8_t start_QRC[10] = {0xaa, 0x55, 0x02, 0x0c};
@@ -23,41 +25,25 @@ uint16_t y_sxt = 0U;
 uint8_t l_sxt = 0U;
 
 static UART_HandleTypeDef *vision_uart = &huart1;
-static volatile uint16_t vision_rx_size = 0U;
+static volatile uint32_t vision_rx_tick = 0U;
+static uint8_t stream_buffer[RX_SIZE + TARGET_FRAME_LEN - 1U];
+static uint16_t partial_size;
+static uint32_t last_batch_tick;
 
-/* 在接收缓存中查找视觉目标帧：AF 07 id xH xL yH yL area ... FA。 */
-static bool Vision_ParseTargetFrame(const uint8_t *buffer, uint16_t size, Vision_Target *target)
+static bool Vision_IsFrame(const uint8_t *frame)
 {
-    if ((buffer == NULL) || (size < 11U)) {
+    if (frame[0] != VISION_FRAME_HEAD || frame[1] != VISION_TARGET_FRAME ||
+        frame[10] != VISION_FRAME_TAIL) {
         return false;
     }
-
-    for (uint16_t i = 0U; (i + 10U) < size; i++) {
-        if ((buffer[i] == VISION_FRAME_HEAD) &&
-            (buffer[i + 1U] == VISION_TARGET_FRAME) &&
-            (buffer[i + 10U] == VISION_FRAME_TAIL)) {
-            common_id = buffer[i + 2U];
-            x_sxt = ((uint16_t)buffer[i + 3U] << 8) | buffer[i + 4U];
-            y_sxt = ((uint16_t)buffer[i + 5U] << 8) | buffer[i + 6U];
-            l_sxt = buffer[i + 7U];
-
-            if (target != NULL) {
-                target->id = common_id;
-                target->x = x_sxt;
-                target->y = y_sxt;
-                target->area = l_sxt;
-                target->valid = true;
-            }
-
-            return true;
-        }
+    if (frame[8] == 0U) {
+        return frame[9] == 0U; /* 原工程的模型/采摘脚本预留两字节均为零。 */
     }
-
-    if (target != NULL) {
-        target->valid = false;
+    uint8_t sum = 0U;
+    for (uint8_t i = 1U; i <= 8U; i++) {
+        sum += frame[i];
     }
-
-    return false;
+    return sum == frame[9];
 }
 
 void Vision_Init(UART_HandleTypeDef *huart)
@@ -67,7 +53,8 @@ void Vision_Init(UART_HandleTypeDef *huart)
     memset(rxbuffer_cam, 0, sizeof(rxbuffer_cam));
     memset(data_buffer, 0, sizeof(data_buffer));
     resv_camera = false;
-    vision_rx_size = 0U;
+    partial_size = 0U;
+    vision_rx_tick = 0U;
     common_id = 13U;
     x_sxt = 0U;
     y_sxt = 0U;
@@ -131,6 +118,22 @@ HAL_StatusTypeDef Vision_Stop(void)
     return Vision_SendCommand(stop_camera, VISION_STOP_LEN);
 }
 
+HAL_StatusTypeDef Vision_SetColorSession(uint8_t session)
+{
+    uint8_t command[] = {0xAA, 0x55, session ? 0x04 : 0x01, session};
+    /* 115200 下 4 字节约 0.35 ms，控制循环不应被掉线的 UART 长时间阻塞。 */
+    return HAL_UART_Transmit(vision_uart, command, sizeof(command), 5U);
+}
+
+void Vision_DiscardPending(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    resv_camera = false;
+    partial_size = 0U;
+    __set_PRIMASK(primask);
+}
+
 void Vision_OnRxEvent(UART_HandleTypeDef *huart, uint16_t size)
 {
     if ((vision_uart == NULL) || (huart != vision_uart)) {
@@ -141,11 +144,28 @@ void Vision_OnRxEvent(UART_HandleTypeDef *huart, uint16_t size)
         size = RX_SIZE;
     }
 
-    /* 中断回调里只做轻量搬运和置位，协议解析放到业务循环中处理。 */
+    /* 空闲中断不代表协议边界。接上上批末尾，最多扫描 RX_SIZE + 10 字节。 */
+    uint32_t now = HAL_GetTick();
+    if (now - last_batch_tick > FRAME_FRAGMENT_GAP_MS) {
+        partial_size = 0U;
+    }
+    last_batch_tick = now;
     resv_times++;
-    vision_rx_size = size;
-    memcpy(data_buffer, rxbuffer_cam, size);
-    resv_camera = true;
+    memcpy(stream_buffer + partial_size, rxbuffer_cam, size);
+    uint16_t end = partial_size + size;
+    uint16_t pos = 0U;
+    while (pos + TARGET_FRAME_LEN <= end) {
+        if (Vision_IsFrame(stream_buffer + pos)) {
+            memcpy(data_buffer, stream_buffer + pos, TARGET_FRAME_LEN);
+            vision_rx_tick = now;
+            resv_camera = true;
+            pos += TARGET_FRAME_LEN;
+        } else {
+            pos++;
+        }
+    }
+    partial_size = end - pos;
+    memmove(stream_buffer, stream_buffer + pos, partial_size);
     (void)Vision_StartReceive();
 }
 
@@ -157,13 +177,14 @@ void Vision_OnError(UART_HandleTypeDef *huart)
 
     /* 视觉串口出错后立即重新挂起接收，避免后续帧丢失。 */
     errortime++;
+    Vision_DiscardPending();
     (void)Vision_StartReceive();
 }
 
 bool Vision_ParseLatest(Vision_Target *target)
 {
-    uint8_t snapshot[RX_SIZE];
-    uint16_t size;
+    uint8_t frame[TARGET_FRAME_LEN];
+    uint32_t received_ms;
 
     if (!resv_camera) {
         if (target != NULL) {
@@ -173,16 +194,29 @@ bool Vision_ParseLatest(Vision_Target *target)
     }
 
     /* 拷贝快照后再解析，避免业务解析时被新的 UART 中断改写缓存。 */
+    uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    size = vision_rx_size;
-    if (size > RX_SIZE) {
-        size = RX_SIZE;
+    if (!resv_camera) { /* 串口错误中断可能刚撤销了待取的帧。 */
+        __set_PRIMASK(primask);
+        if (target != NULL) {
+            target->valid = false;
+        }
+        return false;
     }
-    memcpy(snapshot, data_buffer, size);
+    received_ms = vision_rx_tick;
+    memcpy(frame, data_buffer, sizeof(frame));
     resv_camera = false;
-    __enable_irq();
+    __set_PRIMASK(primask);
 
-    return Vision_ParseTargetFrame(snapshot, size, target);
+    common_id = frame[2];
+    x_sxt = ((uint16_t)frame[3] << 8) | frame[4];
+    y_sxt = ((uint16_t)frame[5] << 8) | frame[6];
+    l_sxt = frame[7];
+    if (target != NULL) {
+        *target = (Vision_Target){.id = common_id, .x = x_sxt, .y = y_sxt,
+            .area = l_sxt, .valid = true, .received_ms = received_ms, .session = frame[8]};
+    }
+    return true;
 }
 
 bool Vision_ProcessData(uint8_t target_id, Vision_Target *target)

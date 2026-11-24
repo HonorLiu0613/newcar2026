@@ -23,6 +23,8 @@ typedef struct {
     uint16_t y;        /* 目标中心点 Y 坐标 */
     uint8_t area;      /* 目标面积/大小字段，沿用源工程 l_sxt 含义 */
     bool valid;        /* 当前结构体内的数据是否有效 */
+    uint32_t received_ms; /* STM32 接收时间，用于拒绝过期视觉数据 */
+    uint8_t session;   /* 双色模式回传的会话号；旧版视觉帧为 0 */
 } Vision_Target;
 
 extern uint8_t start_QRB[10];
@@ -65,8 +67,12 @@ HAL_StatusTypeDef Vision_StartModeB(void);
 
 /* 停止视觉模块识别。 */
 HAL_StatusTypeDef Vision_Stop(void);
+/* AA 55 04 session 开启双色识别；session=0 时发送 AA 55 01 00。 */
+HAL_StatusTypeDef Vision_SetColorSession(uint8_t session);
+/* 切换手柄模式时清除完整帧和未收齐的帧。 */
+void Vision_DiscardPending(void);
 
-/* HAL_UARTEx_RxEventCallback 中调用：搬运接收数据并重新挂起接收。 */
+/* 接续上次的半帧，保留最近的完整帧，然后重新挂起接收。 */
 void Vision_OnRxEvent(UART_HandleTypeDef *huart, uint16_t size);
 
 /* HAL_UART_ErrorCallback 中调用：串口错误后重新启动视觉接收。 */

@@ -118,23 +118,10 @@ void rc_init(void)
 
 void rc_rx_callback(uint16_t size)
 {
-    if (size == 0) goto restart;
-
-    /* 同步字检证?*/
-    if (rx_buf[0] != 0xC8) goto restart;
-
-    /* 取帧 */
-    uint8_t frame_len   = rx_buf[1];   /* payload + 2 */
-    uint8_t payload_len = frame_len - 2;
-    if (payload_len < 2 || payload_len > 60) goto restart;
-
-    /* CRC8 校验 */
-    uint8_t crc_rx  = rx_buf[2 + frame_len - 1];
-    uint8_t crc_cal = crc8_calc(&rx_buf[2], frame_len - 1);
-    if (crc_rx != crc_cal) goto restart;
-
-    /* 仅处理RC_CHANNELS_PACKED */
-    if (rx_buf[2] != 0x16) goto restart;
+    /* RC_CHANNELS_PACKED: C8 18 16 + 22 字节通道值 + CRC。先核实长度再读通道。 */
+    if (size < 26U || size > sizeof(rx_buf) || rx_buf[0] != 0xC8 ||
+        rx_buf[1] != 24U || rx_buf[2] != 0x16 ||
+        crc8_calc(&rx_buf[2], 23U) != rx_buf[25]) goto restart;
 
     /* 解包 16 通道 */
     unpack_channels(&rx_buf[3], (uint16_t *)rc.ch);
@@ -151,10 +138,22 @@ void rc_rx_callback(uint16_t size)
     rc.SC_mode  = decode_3pos(rc.ch[6]);  /* CH6 SC 原始码*/
     rc.SD_mode  = decode_2pos(rc.ch[7]);     
               /* CH7 SD 原始码*/
+    rc.received_ms = HAL_GetTick();
     rc.ready = 1;
 
 restart:
     memset(rx_buf, 0, sizeof(rx_buf));
     HAL_UARTEx_ReceiveToIdle_DMA(&HUART_CRSF, rx_buf, sizeof(rx_buf));
     __HAL_DMA_DISABLE_IT(&HDMA_CRSF_UART_RX, DMA_IT_HT);
+}
+
+bool rc_take_latest(struct rc_data *sample)
+{
+    if (!rc.ready) return false;
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    *sample = rc;
+    rc.ready = 0U;
+    __set_PRIMASK(primask);
+    return true;
 }

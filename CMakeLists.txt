@@ -50,6 +50,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     hardware/Src/chassis.c
     hardware/Src/servo.c
     hardware/Src/vision.c
+    hardware/Src/color_track.c
     app/app.c
     # end user hardwares sources here
 
@@ -81,3 +82,10 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+# Intel HEX 带有装载地址，供 STM32CubeProgrammer 直接下载到底板。
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
+            "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.hex"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.hex"
+    VERBATIM)
