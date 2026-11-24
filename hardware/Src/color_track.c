@@ -19,7 +19,7 @@ static ColorTrack_State state = COLOR_TRACK_OFF;
 static uint8_t session = 0U;
 static uint32_t last_command_tick;
 static uint8_t stable_frames = 0U;
-static uint8_t last_id = 0U;
+static uint8_t last_mask = 0U;
 static uint32_t last_step = 0U;
 static uint32_t last_target_tick = 0U;
 
@@ -42,7 +42,7 @@ static float Step(int error, float direction)
 static void LoseTarget(void)
 {
     stable_frames = 0U;
-    last_id = 0U;
+    last_mask = 0U;
     if (state == COLOR_TRACK_FOLLOW || state == COLOR_TRACK_LOCKED) {
         state = COLOR_TRACK_LOST;
     }
@@ -90,7 +90,7 @@ void ColorTrack_Update(bool enabled)
         session = session == UINT8_MAX ? 1U : session + 1U;
         Vision_DiscardPending();
         stable_frames = 0U;
-        last_id = 0U;
+        last_mask = 0U;
         state = COLOR_TRACK_SEARCH;
         last_step = last_command_tick = now;
         (void)Vision_SetColorSession(session);
@@ -100,28 +100,40 @@ void ColorTrack_Update(bool enabled)
         last_command_tick = now;
         (void)Vision_SetColorSession(session); /* 支持 K230 后开机或单独重启。 */
     }
-    Vision_Target target;
-    bool received = Vision_ParseLatest(&target);
+    Vision_ColorPair pair;
+    bool received = Vision_ReadColors(&pair);
     now = HAL_GetTick(); /* 必须晚于串口接收时间戳，包括读取期间发生的中断。 */
     if ((state == COLOR_TRACK_FOLLOW || state == COLOR_TRACK_LOCKED) &&
         now - last_target_tick > TRACK_STALE_MS) {
         LoseTarget();
     }
-    if (!received || target.session != session) {
+    if (!received || pair.session != session) {
         return;
     }
-    if ((target.id != 1U && target.id != 2U) || target.area == 0U ||
-        target.x >= 640U || target.y >= 480U || now - target.received_ms > TRACK_STALE_MS) {
+    uint8_t mask = pair.visible;
+    if (pair.red.x >= 640U || pair.red.y >= 480U) mask &= ~VISION_RED_VISIBLE;
+    if (pair.orange.x >= 640U || pair.orange.y >= 480U) mask &= ~VISION_ORANGE_VISIBLE;
+    if (!mask || now - pair.received_ms > TRACK_STALE_MS) {
         LoseTarget();
         return;
     }
-    last_target_tick = target.received_ms;
-    if (target.id != last_id) {
+    last_target_tick = pair.received_ms;
+    if (mask != last_mask) {
         stable_frames = 0U;
-        last_id = target.id;
+        last_mask = mask;
     }
-    int error_x = (int)target.x - TRACK_CENTER_X;
-    int error_y = (int)target.y - TRACK_CENTER_Y;
+    Vision_Point aim;
+    switch (mask) {
+    case VISION_RED_VISIBLE:    aim = pair.red; break;
+    case VISION_ORANGE_VISIBLE: aim = pair.orange; break;
+    default:
+        /* 单臂只有一个指向；双色同时可见时，两者同等影响运动。 */
+        aim.x = (pair.red.x + pair.orange.x) / 2U;
+        aim.y = (pair.red.y + pair.orange.y) / 2U;
+        break;
+    }
+    int error_x = (int)aim.x - TRACK_CENTER_X;
+    int error_y = (int)aim.y - TRACK_CENTER_Y;
     if (error_x >= -TRACK_DEADBAND_PX && error_x <= TRACK_DEADBAND_PX &&
         error_y >= -TRACK_DEADBAND_PX && error_y <= TRACK_DEADBAND_PX) {
         if (stable_frames < TRACK_STABLE_FRAMES) {

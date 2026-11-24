@@ -54,12 +54,17 @@ static void Feed(const uint8_t *bytes, uint16_t size)
     Vision_OnRxEvent(&huart1, size);
 }
 
-static void Receive(uint8_t id, uint16_t x, uint16_t y)
+static void ReceivePair(uint8_t mask, uint16_t rx, uint16_t ry, uint16_t ox, uint16_t oy)
 {
-    uint8_t frame[11] = {0xAF, 7, id, x >> 8, x & 255, y >> 8, y & 255,
-                         id ? 3 : 0, session, 0, 0xFA};
-    for (int i = 1; i <= 8; i++) frame[9] += frame[i];
+    uint8_t frame[14] = {0xAF, 8, session, mask, rx >> 8, rx & 255, ry >> 8, ry & 255,
+                         ox >> 8, ox & 255, oy >> 8, oy & 255, 0, 0xFA};
+    for (int i = 1; i <= 11; i++) frame[12] += frame[i];
     Feed(frame, sizeof(frame));
+}
+
+static void Receive(uint8_t mask, uint16_t x, uint16_t y)
+{
+    ReceivePair(mask, mask & 1 ? x : 0, mask & 1 ? y : 0, mask & 2 ? x : 0, mask & 2 ? y : 0);
 }
 
 /* 构造真正的 16 通道 CRSF 数据，由工程自身的 DMA 回调解码开关。 */
@@ -110,8 +115,8 @@ static void Replay(const char *path)
     Remote(0, 1, 0);
     app_loop_once();
     assert(session == 1 && ColorTrack_GetState() == COLOR_TRACK_SEARCH);
-    uint8_t frame[11];
-    bool red = false, lost = false, orange = false;
+    uint8_t frame[14];
+    bool red = false, orange = false, both_locked = false, both_resumed = false, lost = false;
     size_t count;
     while ((count = fread(frame, 1, sizeof(frame), capture)) != 0) {
         assert(count == sizeof(frame));
@@ -122,20 +127,29 @@ static void Replay(const char *path)
         Feed(frame, 3);
         app_loop_once();
         assert(angle01 == before);
-        Feed(frame + 3, 8);
+        Feed(frame + 3, sizeof(frame) - 3);
         app_loop_once();
-        if (frame[2] == 1) {
+        if (frame[3] == 1) {
             assert(angle01 < before && ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
             red = true;
-        } else if (frame[2] == 2) {
-            assert(lost && angle01 > before && ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
+        } else if (frame[3] == 2) {
+            assert(angle01 > before && ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
             orange = true;
+        } else if (frame[3] == 3) {
+            /* 红固定在右边，橙最初恰在左边对称处。只移动橙色也要唤醒已居中的机械臂。 */
+            if (frame[9] == 90) {
+                assert(angle01 == before);
+                both_locked |= ColorTrack_IsLocked();
+            } else {
+                assert(both_locked && angle01 < before && ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
+                both_resumed = true;
+            }
         } else {
             assert(angle01 == before);
             lost |= red && ColorTrack_GetState() == COLOR_TRACK_LOST;
         }
     }
-    assert(!ferror(capture) && red && lost && orange && collections == 0);
+    assert(!ferror(capture) && red && lost && orange && both_locked && both_resumed && collections == 0);
     fclose(capture);
 }
 
@@ -168,7 +182,7 @@ int main(int argc, char **argv)
     tick += 251;
     ColorTrack_Update(true);
     assert(moves == 0); /* 串口缓存时间过期。 */
-    Step(3, 100, 100);
+    Step(4, 100, 100);
     Step(1, 640, 240);
     Step(2, 320, 480);
     assert(moves == 0);
@@ -183,30 +197,29 @@ int main(int argc, char **argv)
 
     Reset();
     Receive(1, 0, 0);
-    uint8_t batch[22];
-    memcpy(batch, rxbuffer_cam, 11);
+    uint8_t batch[28];
+    memcpy(batch, rxbuffer_cam, 14);
     Receive(0, 0, 0);
-    memcpy(batch + 11, rxbuffer_cam, 11);
-    memcpy(rxbuffer_cam, batch, 22);
+    memcpy(batch + 14, rxbuffer_cam, 14);
     tick += 50;
-    Vision_OnRxEvent(&huart1, 22);
+    Feed(batch, sizeof(batch));
     ColorTrack_Update(true);
     assert(moves == 0); /* 同批最后一帧为丢失，不能采用前面的目标。 */
 
     /* 从噪声和坏校验恢复。两次中断均先于主循环，半帧不得丢失。 */
     Receive(2, 600, 400);
-    uint8_t valid[11];
-    memcpy(valid, rxbuffer_cam, 11);
+    uint8_t valid[14];
+    memcpy(valid, rxbuffer_cam, sizeof(valid));
     Vision_DiscardPending();
-    valid[9] ^= 1U;
-    Feed(valid, 11);
+    valid[12] ^= 1U;
+    Feed(valid, sizeof(valid));
     ColorTrack_Update(true);
     assert(moves == 0);
-    valid[9] ^= 1U;
+    valid[12] ^= 1U;
     const uint8_t noise[] = {0xFF, 0xAF, 7};
     Feed(noise, sizeof(noise));
     Feed(valid, 6);
-    Feed(valid + 6, 5);
+    Feed(valid + 6, sizeof(valid) - 6);
     ColorTrack_Update(true);
     assert(moves == 2);
 
@@ -221,7 +234,7 @@ int main(int argc, char **argv)
     tick += 50; Receive(1, 600, 400);
     app_loop_once();
     assert(moves == 2 && collections == 0); /* 两个手柄包之间也消费新视觉帧。 */
-    memcpy(valid, rxbuffer_cam, 11);
+    memcpy(valid, rxbuffer_cam, sizeof(valid));
     tick += 251;
     remote_buffer[0] = 0xC8; remote_buffer[1] = 24;
     rc_rx_callback(2); /* 残缺手柄帧不能刷新超时。 */
@@ -232,7 +245,7 @@ int main(int argc, char **argv)
     app_loop_once();
     assert(session != 0 && session != first_session);
     tick += 60;
-    Feed(valid, 11); /* 上一轮延迟到达，校验正确也不得执行。 */
+    Feed(valid, sizeof(valid)); /* 上一轮延迟到达，校验正确也不得执行。 */
     app_loop_once();
     assert(moves == 2 && ColorTrack_GetState() == COLOR_TRACK_SEARCH);
     unsigned prior_starts = starts;

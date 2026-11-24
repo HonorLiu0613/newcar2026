@@ -13,7 +13,6 @@ UART_RX_PIN = 12
 UART_BAUDRATE = 115200
 SEND_INTERVAL_MS = 50
 PRINT_INTERVAL_MS = 500
-AREA_SCALE = 1200
 COMMAND_TIMEOUT_MS = 1200    # 底板在追踪模式每 400 ms 重发一次启动命令
 HMIRROR = False
 VFLIP = False
@@ -27,24 +26,27 @@ COLORS = (
 MIN_PIXELS = 800
 MIN_AREA = 1000
 MIN_DENSITY = 0.35
-TARGET_COLOR = 0             # 0: 首次选最大色块；1: 仅追红色；2: 仅追橙色
 CONFIRM_FRAMES = 3
 MATCH_RADIUS_PX = 100
 LOST_HOLD_MS = 400           # 丢失时保留目标身份，期间发送无目标，不发送旧坐标
 SMOOTH_ALPHA = 0.45
 
 
-def make_target_frame(target, session):
-    """AF 07 id xH xL yH yL area session sum FA。0 号目标表示丢失。"""
-    if target is None:
-        target_id, cx, cy, area = 0, 0, 0, 0
-    else:
-        target_id, cx, cy, pixels = target
-        cx = max(0, min(DETECT_WIDTH - 1, int(cx)))
-        cy = max(0, min(DETECT_HEIGHT - 1, int(cy)))
-        area = max(1, min(255, int(pixels / AREA_SCALE)))
-    payload = (0x07, target_id, cx >> 8, cx & 255, cy >> 8, cy & 255, area, session)
-    return bytes((0xAF,) + payload + (sum(payload) & 255, 0xFA))
+def make_color_frame(targets, session):
+    """同一张图的红、橙中心放在同一帧。mask 位 0 为红，位 1 为橙。"""
+    frame = bytearray(14)
+    frame[0], frame[1], frame[2], frame[13] = 0xAF, 0x08, session, 0xFA
+    for index, target in enumerate(targets):
+        if target is not None:
+            _, cx, cy, _ = target
+            cx = max(0, min(DETECT_WIDTH - 1, int(cx)))
+            cy = max(0, min(DETECT_HEIGHT - 1, int(cy)))
+            offset = 4 + index * 4
+            frame[3] |= 1 << index
+            frame[offset], frame[offset + 1] = cx >> 8, cx & 255
+            frame[offset + 2], frame[offset + 3] = cy >> 8, cy & 255
+    frame[12] = sum(frame[1:12]) & 255
+    return frame
 
 
 class CameraControl:
@@ -88,7 +90,7 @@ class CameraControl:
 class TargetTracker:
     """同色、邻近位置关联；连续确认；丢失后重新确认；指数平滑。"""
 
-    def __init__(self, color=TARGET_COLOR):
+    def __init__(self, color):
         self.color = color
         self.reset()
 
@@ -102,7 +104,7 @@ class TargetTracker:
     def update(self, candidates, now):
         if self.last_seen is not None and time.ticks_diff(now, self.last_seen) >= LOST_HOLD_MS:
             self.reset()
-        candidates = [c for c in candidates if self.color == 0 or c[0] == self.color]
+        candidates = [c for c in candidates if c[0] == self.color]
         selected = None
         if self.target_id:
             best_distance = MATCH_RADIUS_PX * MATCH_RADIUS_PX + 1
@@ -134,6 +136,21 @@ class TargetTracker:
                 int(self.smooth_y + 0.5), blob.pixels())
 
 
+class ColorPairTracker:
+    """两种颜色从同一张原图独立关联、消抖和重获。"""
+
+    def __init__(self):
+        self.red = TargetTracker(1)
+        self.orange = TargetTracker(2)
+
+    def reset(self):
+        self.red.reset()
+        self.orange.reset()
+
+    def update(self, candidates, now):
+        return self.red.update(candidates, now), self.orange.update(candidates, now)
+
+
 def detect_candidates(img):
     candidates = []
     for color_id, name, threshold, draw_color in COLORS:
@@ -146,7 +163,7 @@ def detect_candidates(img):
     return candidates
 
 
-def draw_status(img, candidates, target, enabled):
+def draw_status(img, candidates, targets, enabled):
     for color_id, blob in candidates:
         _, name, _, color = COLORS[color_id - 1]
         img.draw_rectangle(blob.rect(), color=color, thickness=2)
@@ -154,11 +171,13 @@ def draw_status(img, candidates, target, enabled):
         img.draw_string_advanced(blob.x(), max(0, blob.y() - 24), 20, name, color=color)
     img.draw_cross(DETECT_WIDTH // 2, DETECT_HEIGHT // 2,
                    color=(255, 255, 255), size=20, thickness=2)
-    status = "SEARCH" if enabled else "STANDBY"
-    if target is not None:
-        color_id, cx, cy, _ = target
-        status = "TRACK {} dx={} dy={}".format(COLORS[color_id - 1][1], cx - 320, cy - 240)
-        img.draw_cross(cx, cy, color=(0, 255, 0), size=25, thickness=3)
+    names = []
+    for target in targets:
+        if target is not None:
+            color_id, cx, cy, _ = target
+            names.append(COLORS[color_id - 1][1])
+            img.draw_cross(cx, cy, color=(0, 255, 0), size=25, thickness=3)
+    status = "TRACK " + "+".join(names) if names else ("SEARCH" if enabled else "STANDBY")
     img.draw_string_advanced(0, 0, 24, status, color=(255, 255, 255))
 
 
@@ -172,7 +191,7 @@ def main():
 
     sensor = uart = None
     display_ready = media_ready = sensor_running = False
-    tracker = TargetTracker()
+    tracker = ColorPairTracker()
     control = CameraControl(tracker)
     try:
         fpioa = FPIOA()
@@ -198,7 +217,7 @@ def main():
             sensor.snapshot()
         last_send = last_print = time.ticks_ms()
         frame_count = 0
-        previous_valid = False
+        previous_mask = 0
         print("RED/ORANGE tracking ready. UART2: 115200 8N1; IO11 TX, IO12 RX")
         while True:
             os.exitpoint()
@@ -208,19 +227,19 @@ def main():
             now = time.ticks_ms()
             control.update(uart.read(64), now)
             enabled = control.session != 0
-            target = tracker.update(candidates, now) if enabled else None
-            # 丢失的首帧立即发无目标；平时以 20 Hz 上报，包括持续无目标状态。
-            if enabled and (time.ticks_diff(now, last_send) >= SEND_INTERVAL_MS or
-                            (previous_valid and target is None)):
+            targets = tracker.update(candidates, now) if enabled else (None, None)
+            mask = int(targets[0] is not None) | (int(targets[1] is not None) << 1)
+            # 每次可见颜色变化立即上报；稳定时约每 50 ms 发一份双目标快照。
+            if enabled and (time.ticks_diff(now, last_send) >= SEND_INTERVAL_MS or mask != previous_mask):
                 # 短写则丢弃本帧；底板按帧头、校验和与帧尾在后续数据中重新同步。
-                uart.write(make_target_frame(target, control.session))
+                uart.write(make_color_frame(targets, control.session))
                 last_send = now
-            previous_valid = target is not None
+            previous_mask = mask
             if img is not None:
-                draw_status(img, candidates, target, enabled)
+                draw_status(img, candidates, targets, enabled)
                 Display.show_image(img)
             if time.ticks_diff(now, last_print) >= PRINT_INTERVAL_MS:
-                print("COLOR_TARGET", target, "enabled=", enabled)
+                print("RED", targets[0], "ORANGE", targets[1], "enabled=", enabled)
                 last_print = now
             frame_count += 1
             if frame_count % 30 == 0:
@@ -231,7 +250,7 @@ def main():
         # 独立清理：某个驱动释放失败时，仍继续释放其他资源。
         if uart is not None and control.session:
             try:
-                uart.write(make_target_frame(None, control.session))
+                uart.write(make_color_frame((None, None), control.session))
             except Exception as error:
                 print("UART stop:", error)
         for resource, ready, method in ((sensor, sensor_running, "stop"),

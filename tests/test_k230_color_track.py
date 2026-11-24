@@ -47,8 +47,8 @@ class TrackingTests(unittest.TestCase):
         return tracker.update(candidates, start + 100)
 
     def test_select_largest_and_keep_identity(self):
-        tracker = track.TargetTracker()
-        result = self.confirm(tracker, [(1, Blob(pixels=4000)), (2, Blob(100, 100))])
+        tracker = track.TargetTracker(1)
+        result = self.confirm(tracker, [(1, Blob(pixels=4000)), (1, Blob(100, 100))])
         self.assertEqual(result[0], 1)
         result = tracker.update([(1, Blob(330)), (2, Blob(300, pixels=10000))], 150)
         self.assertEqual(result[:3], (1, 325, 240))
@@ -59,7 +59,7 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(result[0], 2)
 
     def test_no_stale_coordinates_and_reconfirm(self):
-        tracker = track.TargetTracker()
+        tracker = track.TargetTracker(1)
         self.confirm(tracker, [(1, Blob())])
         self.assertIsNone(tracker.update([], 150))
         self.assertIsNone(tracker.update([(1, Blob())], 200))
@@ -67,22 +67,24 @@ class TrackingTests(unittest.TestCase):
         self.assertIsNotNone(tracker.update([(1, Blob())], 300))
 
     def test_distant_same_color_cannot_steal_lock(self):
-        tracker = track.TargetTracker()
+        tracker = track.TargetTracker(1)
         self.confirm(tracker, [(1, Blob(100))])
         self.assertIsNone(tracker.update([(1, Blob(500))], 150))
         self.assertEqual(tracker.raw_x, 100)
 
-    def test_switch_only_after_loss_timeout(self):
-        tracker = track.TargetTracker()
-        self.confirm(tracker, [(1, Blob())])
-        other = [(2, Blob(100, 100))]
-        self.assertIsNone(tracker.update(other, 499))
-        self.assertIsNone(tracker.update(other, 500))
-        self.assertIsNone(tracker.update(other, 550))
-        self.assertEqual(tracker.update(other, 600)[:3], (2, 100, 100))
+    def test_independent_acquisition_loss_and_recovery(self):
+        tracker = track.ColorPairTracker()
+        pair = [(1, Blob(510, 200)), (2, Blob(90, 300))]
+        for t in (0, 50, 100):
+            red, orange = tracker.update(pair, t)
+        self.assertEqual((red[:3], orange[:3]), ((1, 510, 200), (2, 90, 300)))
+        self.assertEqual(tracker.update(pair[1:], 150), (None, orange))
+        self.assertEqual(tracker.update(pair, 200), (None, orange))
+        self.assertEqual(tracker.update(pair, 250), (None, orange))
+        self.assertEqual(tracker.update(pair, 300), (red, orange))
 
     def test_timer_wraparound(self):
-        tracker = track.TargetTracker()
+        tracker = track.TargetTracker(1)
         self.confirm(tracker, [(1, Blob())], 65300)
         self.assertIsNone(tracker.update([], 10))
         self.assertEqual(tracker.target_id, 1)
@@ -90,16 +92,16 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(tracker.target_id, 0)
 
     def test_frame_wire_format_and_clamp(self):
-        self.assertEqual(track.make_target_frame((2, 320, 240, 12000), 1),
-                         bytes.fromhex("AF 07 02 01 40 00 F0 0A 01 45 FA"))
-        self.assertEqual(track.make_target_frame(None, 1),
-                         bytes.fromhex("AF 07 00 00 00 00 00 00 01 08 FA"))
-        frame = track.make_target_frame((1, -10, 9999, 999999), 1)
-        self.assertEqual(frame[3:8], bytes((0, 0, 1, 223, 255)))
-        self.assertEqual(track.make_target_frame((1, 10, 10, 800), 1)[7], 1)
+        both = ((1, 480, 240, 12000), (2, 160, 240, 800))
+        self.assertEqual(track.make_color_frame(both, 1),
+                         bytes.fromhex("AF 08 01 03 01 E0 00 F0 00 A0 00 F0 6D FA"))
+        self.assertEqual(track.make_color_frame((None, None), 1),
+                         bytes.fromhex("AF 08 01 00 00 00 00 00 00 00 00 00 09 FA"))
+        frame = track.make_color_frame(((1, -10, 9999, 800), None), 1)
+        self.assertEqual(frame[3:12], bytes((1, 0, 0, 1, 223, 0, 0, 0, 0)))
 
     def test_fragmented_commands_noise_and_padded_stop(self):
-        tracker = track.TargetTracker()
+        tracker = track.TargetTracker(1)
         control = track.CameraControl(tracker)
         control.update(b"noise\xaa\xaa\x55\x04", 0)
         self.assertEqual(control.session, 0)
@@ -118,9 +120,13 @@ class TrackingTests(unittest.TestCase):
     def test_board_entry_point_and_serial_replay(self):
         # 用红/橙 LAB 色样模拟摄像头，UART、时间和显示为替身，运行交付的 main()。
         red, orange = ((55, 72, 55), Blob(550)), ((72, 30, 74), Blob(90))
-        scenes = [(None, [orange]), (b"\xaa", [red]), (b"\x55\x04\x01", [red]),
-                  (None, [red]), (None, [red, orange]), (None, [])]
-        scenes.extend([(None, [orange])] * 11)
+        scenes = [(None, [orange]), (b"\xaa", [red]), (b"\x55\x04\x01", [red])]
+        scenes.extend([(None, [red])] * 2)
+        scenes.extend([(None, [red, orange])] * 8)
+        moved_orange = (orange[0], Blob(160))
+        scenes.extend([(b"\xaa\x55\x04\x01", [red, moved_orange]), (None, [red, moved_orange]),
+                       (None, [moved_orange]), (None, [])])
+        scenes.extend([(None, [orange])] * 5)
         scenes.extend([(b"\xaa\x55\x01\x00", [red]), (None, [red])])
         clock = [0]
         command = [None]
@@ -159,10 +165,10 @@ class TrackingTests(unittest.TestCase):
             track.main()
         frames = [call.args[0] for call in uart.write.call_args_list]
         self.assertEqual(len(frames), len(scenes) - 4)  # 启动前两张、停止后两张均静默
-        ids = [f[2] for f in frames]
-        self.assertEqual(ids[:4], [0, 0, 1, 0])
-        self.assertEqual(ids[-2:], [2, 2])
-        self.assertTrue(all(f[8] == 1 and f[9] == sum(f[1:9]) % 256 for f in frames))
+        masks = [f[3] for f in frames]
+        self.assertEqual([mask for i, mask in enumerate(masks) if i == 0 or masks[i-1] != mask],
+                         [0, 1, 3, 2, 0, 2])
+        self.assertTrue(all(f[2] == 1 and f[12] == sum(f[1:12]) % 256 for f in frames))
         if os.environ.get("COLOR_TRACK_TEST_EXE"):
             with tempfile.TemporaryDirectory() as tmp:
                 capture = Path(tmp, "camera.bin")

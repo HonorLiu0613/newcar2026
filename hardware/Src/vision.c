@@ -5,6 +5,7 @@
 #define VISION_QR_COMMAND_LEN   10U
 #define VISION_STOP_LEN         10U
 #define TARGET_FRAME_LEN        11U
+#define COLOR_PAIR_LEN          14U
 #define FRAME_FRAGMENT_GAP_MS   50U
 
 uint8_t start_QRB[10] = {0xaa, 0x55, 0x02, 0x0b};
@@ -26,9 +27,11 @@ uint8_t l_sxt = 0U;
 
 static UART_HandleTypeDef *vision_uart = &huart1;
 static volatile uint32_t vision_rx_tick = 0U;
-static uint8_t stream_buffer[RX_SIZE + TARGET_FRAME_LEN - 1U];
+static uint8_t stream_buffer[RX_SIZE + COLOR_PAIR_LEN - 1U];
 static uint16_t partial_size;
 static uint32_t last_batch_tick;
+static volatile bool colors_pending;
+static Vision_ColorPair latest_colors;
 
 static bool Vision_IsFrame(const uint8_t *frame)
 {
@@ -46,6 +49,44 @@ static bool Vision_IsFrame(const uint8_t *frame)
     return sum == frame[9];
 }
 
+static uint16_t ReadU16BE(const uint8_t *p)
+{
+    return ((uint16_t)p[0] << 8) | p[1];
+}
+
+static bool Vision_StoreColors(const uint8_t *frame, uint32_t now)
+{
+    if (!frame[2] || frame[3] > (VISION_RED_VISIBLE | VISION_ORANGE_VISIBLE) ||
+        frame[13] != VISION_FRAME_TAIL) {
+        return false;
+    }
+    uint8_t sum = 0U;
+    for (uint8_t i = 1; i < 12; i++) sum += frame[i];
+    if (sum != frame[12]) return false;
+
+    latest_colors = (Vision_ColorPair){
+        .red = {ReadU16BE(frame + 4), ReadU16BE(frame + 6)},
+        .orange = {ReadU16BE(frame + 8), ReadU16BE(frame + 10)},
+        .visible = frame[3], .session = frame[2], .received_ms = now
+    };
+    colors_pending = true;
+    return true;
+}
+
+bool Vision_ReadColors(Vision_ColorPair *pair)
+{
+    if (!colors_pending) return false;
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    bool received = colors_pending;
+    if (received) {
+        *pair = latest_colors;
+        colors_pending = false;
+    }
+    __set_PRIMASK(primask);
+    return received;
+}
+
 void Vision_Init(UART_HandleTypeDef *huart)
 {
     /* 初始化时清空旧数据，避免上电后第一次解析拿到残留缓存。 */
@@ -53,6 +94,7 @@ void Vision_Init(UART_HandleTypeDef *huart)
     memset(rxbuffer_cam, 0, sizeof(rxbuffer_cam));
     memset(data_buffer, 0, sizeof(data_buffer));
     resv_camera = false;
+    colors_pending = false;
     partial_size = 0U;
     vision_rx_tick = 0U;
     common_id = 13U;
@@ -130,6 +172,7 @@ void Vision_DiscardPending(void)
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     resv_camera = false;
+    colors_pending = false;
     partial_size = 0U;
     __set_PRIMASK(primask);
 }
@@ -144,7 +187,7 @@ void Vision_OnRxEvent(UART_HandleTypeDef *huart, uint16_t size)
         size = RX_SIZE;
     }
 
-    /* 空闲中断不代表协议边界。接上上批末尾，最多扫描 RX_SIZE + 10 字节。 */
+    /* 空闲中断不代表协议边界。保留半帧；07 为旧单目标，08 为同图双目标。 */
     uint32_t now = HAL_GetTick();
     if (now - last_batch_tick > FRAME_FRAGMENT_GAP_MS) {
         partial_size = 0U;
@@ -154,15 +197,27 @@ void Vision_OnRxEvent(UART_HandleTypeDef *huart, uint16_t size)
     memcpy(stream_buffer + partial_size, rxbuffer_cam, size);
     uint16_t end = partial_size + size;
     uint16_t pos = 0U;
-    while (pos + TARGET_FRAME_LEN <= end) {
-        if (Vision_IsFrame(stream_buffer + pos)) {
-            memcpy(data_buffer, stream_buffer + pos, TARGET_FRAME_LEN);
-            vision_rx_tick = now;
-            resv_camera = true;
-            pos += TARGET_FRAME_LEN;
-        } else {
+    while (pos + 2U <= end) {
+        const uint8_t *frame = stream_buffer + pos;
+        if (frame[0] != VISION_FRAME_HEAD ||
+            (frame[1] != VISION_COLOR_PAIR_FRAME && frame[1] != VISION_TARGET_FRAME)) {
             pos++;
+            continue;
         }
+        uint16_t length = frame[1] == VISION_COLOR_PAIR_FRAME ? COLOR_PAIR_LEN : TARGET_FRAME_LEN;
+        if (end - pos < length) break;
+        bool valid;
+        if (frame[1] == VISION_COLOR_PAIR_FRAME) {
+            valid = Vision_StoreColors(frame, now);
+        } else {
+            valid = Vision_IsFrame(frame);
+            if (valid) {
+                memcpy(data_buffer, frame, TARGET_FRAME_LEN);
+                vision_rx_tick = now;
+                resv_camera = true;
+            }
+        }
+        pos += valid ? length : 1U;
     }
     partial_size = end - pos;
     memmove(stream_buffer, stream_buffer + pos, partial_size);

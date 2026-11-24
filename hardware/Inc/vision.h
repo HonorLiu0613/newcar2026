@@ -14,6 +14,9 @@ extern "C" {
 #define VISION_FRAME_HEAD       0xAFU
 #define VISION_FRAME_TAIL       0xFAU
 #define VISION_TARGET_FRAME     0x07U
+#define VISION_COLOR_PAIR_FRAME 0x08U
+#define VISION_RED_VISIBLE      0x01U
+#define VISION_ORANGE_VISIBLE   0x02U
 /* 通用识别时不筛选类别，接收 K230 返回的任意模型 ID。 */
 #define VISION_TARGET_ANY       0xFFU
 
@@ -26,6 +29,20 @@ typedef struct {
     uint32_t received_ms; /* STM32 接收时间，用于拒绝过期视觉数据 */
     uint8_t session;   /* 双色模式回传的会话号；旧版视觉帧为 0 */
 } Vision_Target;
+
+typedef struct {
+    uint16_t x, y;
+} Vision_Point;
+
+typedef struct {
+    Vision_Point red, orange;
+    uint8_t visible;         /* 两位分别描述这一张图中红、橙目标是否可用 */
+    uint8_t session;
+    uint32_t received_ms;
+} Vision_ColorPair;
+
+/* 消费一份经过校验的 08 号双目标报告，两种颜色来自同一次拍摄。 */
+bool Vision_ReadColors(Vision_ColorPair *pair);
 
 extern uint8_t start_QRB[10];
 extern uint8_t start_QRC[10];

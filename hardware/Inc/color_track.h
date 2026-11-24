@@ -6,9 +6,9 @@
 typedef enum {
     COLOR_TRACK_OFF,       /* 手柄未选中追踪或手柄超时 */
     COLOR_TRACK_SEARCH,    /* 已请求 K230 开始识别，等待首个有效目标 */
-    COLOR_TRACK_FOLLOW,    /* 只根据本轮新色块坐标微调舵机 */
-    COLOR_TRACK_LOCKED,    /* 连续 5 帧已居中，保持姿态 */
-    COLOR_TRACK_LOST       /* 跟丢或视觉中断，等待重新确认 */
+    COLOR_TRACK_FOLLOW,    /* 单色对准该块，双色对准两中心的中点 */
+    COLOR_TRACK_LOCKED,    /* 已居中，继续逐帧检查两色 */
+    COLOR_TRACK_LOST       /* 两色都丢失或视觉中断，继续等待 */
 } ColorTrack_State;
 
 /* 主循环每轮调用；enabled 来自最近的有效手柄快照。 */
