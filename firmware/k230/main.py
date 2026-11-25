@@ -8,9 +8,9 @@ import time
 
 DETECT_WIDTH = 640
 DETECT_HEIGHT = 480
-# 庐山派 UART2 的 GPIO 编号（TX、RX）。按键间的白色 2 号座用 11、12。
-# 接右侧 40 针排针的物理 11、13 脚时，把下一行改为 5, 6。
-UART_TX_PIN, UART_RX_PIN = 11, 12
+# 庐山派 40 针排针的物理 11 脚是 GPIO5（TX），13 脚是 GPIO6（RX）。
+# 改接 USR 和 RST 按键间的白色 2 号座时，将下一行改为 11, 12。
+UART_TX_PIN, UART_RX_PIN = 5, 6
 UART_BAUDRATE = 115200
 SEND_INTERVAL_MS = 50
 PRINT_INTERVAL_MS = 500
@@ -206,7 +206,8 @@ def main():
         sensor.set_pixformat(Sensor.RGB565)
         sensor.set_hmirror(HMIRROR)
         sensor.set_vflip(VFLIP)
-        Display.init(Display.VIRT, width=DETECT_WIDTH, height=DETECT_HEIGHT, fps=30)
+        Display.init(Display.VIRT, width=DETECT_WIDTH, height=DETECT_HEIGHT,
+                     fps=30, to_ide=True)
         display_ready = True
         MediaManager.init()
         media_ready = True

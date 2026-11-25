@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from firmware.k230 import main as track
 
@@ -155,7 +155,8 @@ class TrackingTests(unittest.TestCase):
         uart = uart_cls.return_value
         uart.read.side_effect = lambda size: command[0]
         sensor_module = SimpleNamespace(Sensor=sensor_cls)
-        modules = {"machine": SimpleNamespace(UART=uart_cls, FPIOA=Mock()),
+        fpioa_cls = Mock()
+        modules = {"machine": SimpleNamespace(UART=uart_cls, FPIOA=fpioa_cls),
                    "media": SimpleNamespace(), "media.sensor": sensor_module,
                    "media.display": SimpleNamespace(Display=Mock()),
                    "media.media": SimpleNamespace(MediaManager=Mock())}
@@ -163,6 +164,12 @@ class TrackingTests(unittest.TestCase):
              patch.object(track.time, "sleep_ms", create=True), patch.object(os, "exitpoint", create=True), \
              patch.object(os, "EXITPOINT_ENABLE_SLEEP", 1, create=True), patch("builtins.print"):
             track.main()
+        self.assertEqual(fpioa_cls.return_value.set_function.call_args_list,
+                         [call(track.UART_TX_PIN, fpioa_cls.UART2_TXD),
+                          call(track.UART_RX_PIN, fpioa_cls.UART2_RXD)])
+        uart_cls.assert_called_once_with(uart_cls.UART2, baudrate=115200, bits=uart_cls.EIGHTBITS,
+                                         parity=uart_cls.PARITY_NONE, stop=uart_cls.STOPBITS_ONE,
+                                         timeout=0)
         frames = [call.args[0] for call in uart.write.call_args_list]
         self.assertEqual(len(frames), len(scenes) - 4)  # 启动前两张、停止后两张均静默
         masks = [f[3] for f in frames]
