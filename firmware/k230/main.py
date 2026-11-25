@@ -8,6 +8,7 @@ import time
 
 DETECT_WIDTH = 640
 DETECT_HEIGHT = 480
+TRACK_CENTER_Y = DETECT_HEIGHT // 2  # STM32 追踪中心为第 240 行
 # 庐山派 40 针排针的物理 11 脚是 GPIO5（TX），13 脚是 GPIO6（RX）。
 # 改接 USR 和 RST 按键间的白色 2 号座时，将下一行改为 11, 12。
 UART_TX_PIN, UART_RX_PIN = 5, 6
@@ -42,10 +43,12 @@ def make_color_frame(targets, session):
             _, cx, cy, _ = target
             cx = max(0, min(DETECT_WIDTH - 1, int(cx)))
             cy = max(0, min(DETECT_HEIGHT - 1, int(cy)))
+            # 按机械臂的安装方向反转串口纵向偏差。第 0 行映射到有效上限 479。
+            wire_y = min(DETECT_HEIGHT - 1, 2 * TRACK_CENTER_Y - cy)
             offset = 4 + index * 4
             frame[3] |= 1 << index
             frame[offset], frame[offset + 1] = cx >> 8, cx & 255
-            frame[offset + 2], frame[offset + 3] = cy >> 8, cy & 255
+            frame[offset + 2], frame[offset + 3] = wire_y >> 8, wire_y & 255
     frame[12] = sum(frame[1:12]) & 255
     return frame
 
@@ -170,7 +173,7 @@ def draw_status(img, candidates, targets, enabled):
         img.draw_rectangle(blob.rect(), color=color, thickness=2)
         img.draw_cross(blob.cx(), blob.cy(), color=color, size=10)
         img.draw_string_advanced(blob.x(), max(0, blob.y() - 24), 20, name, color=color)
-    img.draw_cross(DETECT_WIDTH // 2, DETECT_HEIGHT // 2,
+    img.draw_cross(DETECT_WIDTH // 2, TRACK_CENTER_Y,
                    color=(255, 255, 255), size=20, thickness=2)
     names = []
     for target in targets:

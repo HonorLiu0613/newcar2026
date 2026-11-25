@@ -123,29 +123,32 @@ static void Replay(const char *path)
         tick += 50;
         Remote(0, 1, 0);
         app_loop_once();
-        float before = angle01;
+        float before_x = angle01, before_y = angle03;
         Feed(frame, 3);
         app_loop_once();
-        assert(angle01 == before);
+        assert(angle01 == before_x && angle03 == before_y);
         Feed(frame + 3, sizeof(frame) - 3);
         app_loop_once();
         if (frame[3] == 1) {
-            assert(angle01 < before && ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
+            assert(angle01 < before_x && angle03 > before_y); /* 红块在右上。 */
+            assert(ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
             red = true;
         } else if (frame[3] == 2) {
-            assert(angle01 > before && ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
+            assert(angle01 > before_x && angle03 < before_y); /* 橙块在左下。 */
+            assert(ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
             orange = true;
         } else if (frame[3] == 3) {
-            /* 红固定在右边，橙最初恰在左边对称处。只移动橙色也要唤醒已居中的机械臂。 */
+            /* 两块起初关于中心对称；只把橙块向右下移动后，中点也向右下移动。 */
             if (frame[9] == 90) {
-                assert(angle01 == before);
+                assert(angle01 == before_x && angle03 == before_y);
                 both_locked |= ColorTrack_IsLocked();
             } else {
-                assert(both_locked && angle01 < before && ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
+                assert(both_locked && angle01 < before_x && angle03 < before_y);
+                assert(ColorTrack_GetState() == COLOR_TRACK_FOLLOW);
                 both_resumed = true;
             }
         } else {
-            assert(angle01 == before);
+            assert(angle01 == before_x && angle03 == before_y);
             lost |= red && ColorTrack_GetState() == COLOR_TRACK_LOST;
         }
     }

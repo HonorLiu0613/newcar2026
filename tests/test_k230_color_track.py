@@ -1,4 +1,5 @@
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -98,7 +99,15 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(track.make_color_frame((None, None), 1),
                          bytes.fromhex("AF 08 01 00 00 00 00 00 00 00 00 00 09 FA"))
         frame = track.make_color_frame(((1, -10, 9999, 800), None), 1)
-        self.assertEqual(frame[3:12], bytes((1, 0, 0, 1, 223, 0, 0, 0, 0)))
+        self.assertEqual(frame[3:12], bytes((1, 0, 0, 0, 1, 0, 0, 0, 0)))
+
+    def test_uart_y_uses_arm_direction(self):
+        for image_y, wire_y in ((0, 479), (120, 360), (228, 252), (240, 240),
+                                (252, 228), (360, 120), (479, 1)):
+            with self.subTest(image_y=image_y):
+                pair = ((1, 520, image_y, 1000), (2, 120, image_y, 1200))
+                frame = track.make_color_frame(pair, 7)
+                self.assertEqual(struct.unpack(">4H", frame[4:12]), (520, wire_y, 120, wire_y))
 
     def test_fragmented_commands_noise_and_padded_stop(self):
         tracker = track.TargetTracker(1)
@@ -119,11 +128,11 @@ class TrackingTests(unittest.TestCase):
 
     def test_board_entry_point_and_serial_replay(self):
         # 用红/橙 LAB 色样模拟摄像头，UART、时间和显示为替身，运行交付的 main()。
-        red, orange = ((55, 72, 55), Blob(550)), ((72, 30, 74), Blob(90))
+        red, orange = ((55, 72, 55), Blob(550, 120)), ((72, 30, 74), Blob(90, 360))
         scenes = [(None, [orange]), (b"\xaa", [red]), (b"\x55\x04\x01", [red])]
         scenes.extend([(None, [red])] * 2)
         scenes.extend([(None, [red, orange])] * 8)
-        moved_orange = (orange[0], Blob(160))
+        moved_orange = (orange[0], Blob(160, 430))
         scenes.extend([(b"\xaa\x55\x04\x01", [red, moved_orange]), (None, [red, moved_orange]),
                        (None, [moved_orange]), (None, [])])
         scenes.extend([(None, [orange])] * 5)
